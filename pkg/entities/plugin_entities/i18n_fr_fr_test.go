@@ -29,11 +29,11 @@ func TestI18nObjectFrFrYAMLRoundTrip(t *testing.T) {
 }
 
 func TestI18nObjectFrFrJSONRoundTrip(t *testing.T) {
-	source := []byte(`{"en_US":"Max Tokens","fr_FR":"Nombre maximal de tokens"}`)
+	source := []byte(`{"en_US":"Max Tokens","fr_FR":"Nombre maximal de jetons"}`)
 
 	var object I18nObject
 	require.NoError(t, json.Unmarshal(source, &object))
-	require.Equal(t, "Nombre maximal de tokens", object.FrFr)
+	require.Equal(t, "Nombre maximal de jetons", object.FrFr)
 
 	encoded, err := json.Marshal(object)
 	require.NoError(t, err)
@@ -76,5 +76,5 @@ func TestParameterRuleTemplateHasFrFrWherePtBrExists(t *testing.T) {
 		}
 	}
 	require.Equal(t, "Température", PARAMETER_RULE_TEMPLATE[TEMPERATURE].Label.FrFr)
-	require.Equal(t, "Nombre maximal de tokens", PARAMETER_RULE_TEMPLATE[MAX_TOKENS].Label.FrFr)
+	require.Equal(t, "Nombre maximal de jetons", PARAMETER_RULE_TEMPLATE[MAX_TOKENS].Label.FrFr)
 }
