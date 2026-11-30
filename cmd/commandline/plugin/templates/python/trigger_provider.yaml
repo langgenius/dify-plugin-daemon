@@ -69,13 +69,13 @@ subscription_constructor:
         en_US: "API Key"
         zh_Hans: "API 密钥"
         pt_BR: "Chave de API"
-        fr_FR: "Clé d'API"
+        fr_FR: "Clé API"
         ja_JP: "APIキー"
       placeholder:
         en_US: "Paste your service API key"
         zh_Hans: "粘贴您的服务 API 密钥"
         pt_BR: "Cole sua chave de API do serviço"
-        fr_FR: "Collez la clé d'API de votre service"
+        fr_FR: "Collez la clé API de votre service"
         ja_JP: "サービスのAPIキーを貼り付けてください"
       help:
         en_US: "Used to authenticate requests to the third-party service."
@@ -95,14 +95,17 @@ subscription_constructor:
   #       en_US: "Client ID"
   #       zh_Hans: "Client ID"
   #       ja_JP: "クライアントID"
+  #       fr_FR: "ID client"
   #     placeholder:
   #       en_US: "Enter the OAuth Client ID"
   #       zh_Hans: "请输入 OAuth Client ID"
   #       ja_JP: "OAuth クライアントIDを入力してください"
+  #       fr_FR: "Saisissez l'ID client OAuth"
   #     help:
   #       en_US: "The OAuth Client ID."
   #       zh_Hans: "在第三方获取 Client ID。"
   #       ja_JP: "OAuth で取得したクライアントID。"
+  #       fr_FR: "L'ID client OAuth."
   #   - name: "client_secret"
   #     type: "secret-input"
   #     required: true
@@ -110,14 +113,17 @@ subscription_constructor:
   #       en_US: "Client Secret"
   #       zh_Hans: "Client Secret"
   #       ja_JP: "クライアントシークレット"
+  #       fr_FR: "Secret client"
   #     placeholder:
   #       en_US: "Enter the OAuth Client Secret"
   #       zh_Hans: "请输入 OAuth Client Secret"
   #       ja_JP: "OAuth クライアントシークレットを入力してください"
+  #       fr_FR: "Saisissez le secret client OAuth"
   #     help:
   #       en_US: "The OAuth Client Secret generated together with the Client ID."
   #       zh_Hans: "与 Client ID 一同生成的 OAuth Client Secret。"
   #       ja_JP: "クライアントIDと併せて発行された OAuth クライアントシークレット。"
+  #       fr_FR: "Le secret client OAuth généré avec l'ID client."
   #   credentials_schema:
   #   - name: "access_token"
   #     type: "secret-input"
@@ -125,12 +131,14 @@ subscription_constructor:
   #       en_US: "Access Token"
   #       zh_Hans: "访问令牌"
   #       ja_JP: "アクセストークン"
+  #       fr_FR: "Jeton d'accès"
   #   - name: "refresh_token"
   #     type: "secret-input"
   #     label:
   #       en_US: "Refresh Token"
   #       zh_Hans: "刷新令牌"
   #       ja_JP: "リフレッシュトークン"
+  #       fr_FR: "Jeton d'actualisation"
 
 
 events:

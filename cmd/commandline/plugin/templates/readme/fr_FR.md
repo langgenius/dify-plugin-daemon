@@ -13,7 +13,7 @@
 
 ### Configuration
 
-Décrivez comment configurer le plugin : identifiants ou clés d'API nécessaires, où les obtenir et les éventuels prérequis.
+Décrivez comment configurer le plugin : identifiants ou clés API nécessaires, où les obtenir et les éventuels prérequis.
 
 ### Utilisation
 

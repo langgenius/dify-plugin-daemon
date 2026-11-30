@@ -162,11 +162,13 @@ var PARAMETER_RULE_TEMPLATE = map[DefaultParameterName]ModelParameterRule{
 		Label: &I18nObject{
 			EnUS:   "Top K",
 			ZhHans: "Top K",
+			FrFr:   "Top K",
 		},
 		Type: parser.ToPtr(PARAMETER_TYPE_INT),
 		Help: &I18nObject{
 			EnUS:   "Limits the number of tokens to consider for each step by keeping only the k most likely tokens.",
 			ZhHans: "通过只保留每一步中最可能的 k 个标记来限制要考虑的标记数量。",
+			FrFr:   "Limite le nombre de tokens considérés à chaque étape en ne conservant que les k tokens les plus probables.",
 		},
 		Required:  false,
 		Default:   parser.ToPtr(any(50)),
@@ -267,6 +269,7 @@ var PARAMETER_RULE_TEMPLATE = map[DefaultParameterName]ModelParameterRule{
 		Help: &I18nObject{
 			EnUS:   "Set a response json schema will ensure LLM to adhere it.",
 			ZhHans: "设置返回的json schema，llm将按照它返回",
+			FrFr:   "Définit un JSON Schema de réponse auquel le LLM devra se conformer.",
 		},
 		Required: false,
 	},

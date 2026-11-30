@@ -5,10 +5,12 @@ identity:
     en_US: "{{ .PluginName | SnakeToCamel }}"
     zh_Hans: "{{ .PluginName | SnakeToCamel }}"
     ja_JP: "{{ .PluginName | SnakeToCamel }}"
+    fr_FR: "{{ .PluginName | SnakeToCamel }}"
   description:
     en_US: "{{ .PluginName | SnakeToCamel }}"
     zh_Hans: "{{ .PluginName | SnakeToCamel }}"
     ja_JP: "{{ .PluginName | SnakeToCamel }}"
+    fr_FR: "{{ .PluginName | SnakeToCamel }}"
   icon: icon.svg
 strategies:
   - strategies/{{ .PluginName }}.yaml

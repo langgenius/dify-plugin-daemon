@@ -29,12 +29,12 @@ provider_type: online_drive # online_document, website_crawl
 #         en_US: "Please input your Client ID"
 #         zh_Hans: "请输入你的 Client ID"
 #         pt_BR: "Insira seu Client ID"
-#         fr_FR: "Saisissez votre Client ID"
+#         fr_FR: "Saisissez votre ID client"
 #       help:
 #         en_US: "Client ID is used to authenticate requests to the example.com API."
 #         zh_Hans: "Client ID 用于认证请求到 example.com API。"
 #         pt_BR: "Client ID é usado para autenticar solicitações à API do example.com."
-#         fr_FR: "Le Client ID sert à authentifier les requêtes vers l'API example.com."
+#         fr_FR: "L'ID client sert à authentifier les requêtes vers l'API example.com."
 #       label:
 #         zh_Hans: "Client ID"
 #         en_US: "Client ID"
@@ -46,12 +46,12 @@ provider_type: online_drive # online_document, website_crawl
 #         en_US: "Please input your Client Secret"
 #         zh_Hans: "请输入你的 Client Secret"
 #         pt_BR: "Insira seu Client Secret"
-#         fr_FR: "Saisissez votre Client Secret"
+#         fr_FR: "Saisissez votre secret client"
 #       help:
 #         en_US: "Client Secret is used to authenticate requests to the example.com API."
 #         zh_Hans: "Client Secret 用于认证请求到 example.com API。"
 #         pt_BR: "Client Secret é usado para autenticar solicitações à API do example.com."
-#         fr_FR: "Le Client Secret sert à authentifier les requêtes vers l'API example.com."
+#         fr_FR: "Le secret client sert à authentifier les requêtes vers l'API example.com."
 #       label:
 #         zh_Hans: "Client Secret"
 #         en_US: "Client Secret"

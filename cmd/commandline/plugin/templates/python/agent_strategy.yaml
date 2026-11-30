@@ -5,10 +5,12 @@ identity:
     en_US: "{{ .PluginName | SnakeToCamel }}"
     zh_Hans: "{{ .PluginName | SnakeToCamel }}"
     ja_JP: "{{ .PluginName | SnakeToCamel }}"
+    fr_FR: "{{ .PluginName | SnakeToCamel }}"
 description:
   en_US: "{{ .PluginName | SnakeToCamel }}"
   zh_Hans: "{{ .PluginName | SnakeToCamel }}"
   ja_JP: "{{ .PluginName | SnakeToCamel }}"
+  fr_FR: "{{ .PluginName | SnakeToCamel }}"
 parameters:
   - name: model
     type: model-selector
