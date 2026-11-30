@@ -11,6 +11,7 @@ type I18nObject struct {
 	JaJp   string `json:"ja_JP,omitempty" yaml:"ja_JP,omitempty" validate:"lt=1024"`
 	ZhHans string `json:"zh_Hans,omitempty" yaml:"zh_Hans,omitempty" validate:"lt=1024"`
 	PtBr   string `json:"pt_BR,omitempty" yaml:"pt_BR,omitempty" validate:"lt=1024"`
+	FrFr   string `json:"fr_FR,omitempty" yaml:"fr_FR,omitempty" validate:"lt=1024"`
 }
 
 func NewI18nObject(def string) I18nObject {
@@ -19,6 +20,7 @@ func NewI18nObject(def string) I18nObject {
 		ZhHans: def,
 		JaJp:   def,
 		PtBr:   def,
+		FrFr:   def,
 	}
 }
 
