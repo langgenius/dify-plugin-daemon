@@ -84,6 +84,8 @@ func localizedPluginListText(value plugin_entities.I18nObject, language string) 
 		localized = value.ZhHans
 	case "pt_BR":
 		localized = value.PtBr
+	case "fr_FR":
+		localized = value.FrFr
 	default:
 		localized = value.EnUS
 	}

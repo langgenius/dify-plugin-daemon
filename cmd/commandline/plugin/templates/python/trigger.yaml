@@ -5,12 +5,14 @@ identity:
     en_US: "{{ .PluginName | SnakeToCamel }} Event"
     zh_Hans: "{{ .PluginName }} 事件"
     pt_BR: "Evento {{ .PluginName | SnakeToCamel }}"
+    fr_FR: "Événement {{ .PluginName | SnakeToCamel }}"
     ja_JP: "{{ .PluginName }} イベント"
 
 description:
   en_US: "{{ .PluginDescription }}"
   zh_Hans: "{{ .PluginDescription }}"
   pt_BR: "{{ .PluginDescription }}"
+  fr_FR: "{{ .PluginDescription }}"
   ja_JP: "{{ .PluginDescription }}"
 
 parameters:
@@ -21,11 +23,13 @@ parameters:
       en_US: "Sample Filter"
       zh_Hans: "示例过滤器"
       pt_BR: "Filtro de Exemplo"
+      fr_FR: "Filtre d'exemple"
       ja_JP: "サンプルフィルター"
     help:
       en_US: "Optionally filter events before executing the trigger."
       zh_Hans: "在执行触发器之前可选地过滤事件。"
       pt_BR: "Opcionalmente filtre eventos antes de executar o gatilho."
+      fr_FR: "Filtrez éventuellement les événements avant d'exécuter le déclencheur."
       ja_JP: "トリガーを実行する前にイベントをフィルタリングします (任意)。"
 
 output_schema:
