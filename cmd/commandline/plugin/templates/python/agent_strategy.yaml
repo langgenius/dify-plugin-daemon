@@ -18,6 +18,7 @@ parameters:
       en_US: Model
       zh_Hans: 模型
       pt_BR: Model
+      fr_FR: Modèle
       ja_JP: モデル
   - name: tools
     type: array[tools]
@@ -26,6 +27,7 @@ parameters:
       en_US: Tools list
       zh_Hans: 工具列表
       pt_BR: Tools list
+      fr_FR: Liste des outils
       ja_JP: ツールリスト
 extra:
   python:

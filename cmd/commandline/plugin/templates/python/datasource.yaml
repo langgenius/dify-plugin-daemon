@@ -5,12 +5,14 @@ identity:
     en_US: "{{ .PluginName }}"
     zh_Hans: "{{ .PluginName }}"
     pt_BR: "{{ .PluginName }}"
+    fr_FR: "{{ .PluginName }}"
     ja_JP: "{{ .PluginName }}"
 description:
   human:
     en_US: "{{ .PluginDescription }}"
     zh_Hans: "{{ .PluginDescription }}"
     pt_BR: "{{ .PluginDescription }}"
+    fr_FR: "{{ .PluginDescription }}"
     ja_JP: "{{ .PluginDescription }}"
   llm: "{{ .PluginDescription }}"
 
@@ -23,11 +25,13 @@ parameters:
       en_US: Query string
       zh_Hans: 查询语句
       pt_BR: Query string
+      fr_FR: Chaîne de requête
       ja_JP: クエリ文字列
     human_description:
       en_US: "{{ .PluginDescription }}"
       zh_Hans: "{{ .PluginDescription }}"
       pt_BR: "{{ .PluginDescription }}"
+      fr_FR: "{{ .PluginDescription }}"
       ja_JP: "{{ .PluginDescription }}"
     llm_description: "{{ .PluginDescription }}"
     form: llm
