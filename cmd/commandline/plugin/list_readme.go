@@ -23,6 +23,7 @@ func GetLanguageName(code string) string {
 		"zh_Hans": "简体中文 (Simplified Chinese)",
 		"ja_JP":   "日本語 (Japanese)",
 		"pt_BR":   "Português (Portuguese - Brazil)",
+		"fr_FR":   "Français (French)",
 	}
 
 	if name, exists := languageNames[code]; exists {
