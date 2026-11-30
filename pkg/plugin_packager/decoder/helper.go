@@ -426,6 +426,12 @@ func (p *PluginDecoderHelper) CheckAssetsValid(decoder PluginDecoder) error {
 					return errors.Join(err, fmt.Errorf("model icon small pt_BR not found"))
 				}
 			}
+
+			if declaration.Model.IconSmall.FrFr != "" {
+				if _, ok := assets[declaration.Model.IconSmall.FrFr]; !ok {
+					return errors.Join(err, fmt.Errorf("model icon small fr_FR not found"))
+				}
+			}
 		}
 
 		if declaration.Model.IconLarge != nil {
@@ -450,6 +456,12 @@ func (p *PluginDecoderHelper) CheckAssetsValid(decoder PluginDecoder) error {
 			if declaration.Model.IconLarge.PtBr != "" {
 				if _, ok := assets[declaration.Model.IconLarge.PtBr]; !ok {
 					return errors.Join(err, fmt.Errorf("model icon large pt_BR not found"))
+				}
+			}
+
+			if declaration.Model.IconLarge.FrFr != "" {
+				if _, ok := assets[declaration.Model.IconLarge.FrFr]; !ok {
+					return errors.Join(err, fmt.Errorf("model icon large fr_FR not found"))
 				}
 			}
 		}

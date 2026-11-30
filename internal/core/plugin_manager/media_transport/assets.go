@@ -53,6 +53,7 @@ func (m *MediaBucket) RemapAssets(declaration *plugin_entities.PluginDeclaration
 			{func(i *plugin_entities.I18nObject) *string { return &i.ZhHans }, "zh_Hans"},
 			{func(i *plugin_entities.I18nObject) *string { return &i.JaJp }, "ja_JP"},
 			{func(i *plugin_entities.I18nObject) *string { return &i.PtBr }, "pt_BR"},
+			{func(i *plugin_entities.I18nObject) *string { return &i.FrFr }, "fr_FR"},
 		}
 
 		for _, iconField := range iconFields {
