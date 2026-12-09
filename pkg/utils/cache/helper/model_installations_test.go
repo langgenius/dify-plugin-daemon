@@ -132,18 +132,50 @@ func TestCombinedListModelInstallationsBypassesCacheWhenDisabled(t *testing.T) {
 func TestCombinedListModelInstallationsCachesEachPageSeparately(t *testing.T) {
 	setupModelInstallationsTest(t)
 
-	firstPage, err := CombinedListModelInstallations(TEST_TENANT_ID, 1, 256)
+	gormDB := db.DifyPluginDB
+	sqlDB, err := gormDB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1) // SQLite's reverse_unordered_selects setting is connection-local.
+
+	var existing models.AIModelInstallation
+	require.NoError(t, gormDB.Where("tenant_id = ?", TEST_TENANT_ID).Take(&existing).Error)
+	second := models.AIModelInstallation{
+		Model: models.Model{
+			ID:        "ffffffff-ffff-7fff-bfff-ffffffffffff",
+			CreatedAt: existing.CreatedAt,
+		},
+		PluginID:               TEST_PLUGIN_ID,
+		PluginUniqueIdentifier: TEST_PLUGIN_UNIQUE_IDENTIFIER,
+		TenantID:               TEST_TENANT_ID,
+		Provider:               "second-provider",
+	}
+	require.NoError(t, gormDB.Session(&gorm.Session{SkipHooks: true}).Create(&second).Error)
+
+	firstPage, err := CombinedListModelInstallations(TEST_TENANT_ID, 1, 1)
 	require.NoError(t, err)
 	require.Len(t, firstPage, 1)
 
-	secondPage, err := CombinedListModelInstallations(TEST_TENANT_ID, 2, 256)
+	// Simulate a different scan order between requests when the query has no ORDER BY.
+	require.NoError(t, gormDB.Exec("PRAGMA reverse_unordered_selects = ON").Error)
+	secondPage, err := CombinedListModelInstallations(TEST_TENANT_ID, 2, 1)
 	require.NoError(t, err)
-	assert.Empty(t, secondPage, "page 2 must not be served the page 1 entry")
+	require.Len(t, secondPage, 1)
+	require.NotEqual(t, firstPage[0].ID, secondPage[0].ID)
+	assert.Equal(t, second.ID, firstPage[0].ID)
+	assert.Equal(t, existing.ID, secondPage[0].ID)
+
+	deleteInstallationRows(t)
+	for page, want := range [][]AIModelInstallationWithDeclaration{firstPage, secondPage} {
+		cached, err := CombinedListModelInstallations(TEST_TENANT_ID, page+1, 1)
+		require.NoError(t, err)
+		require.Len(t, cached, 1)
+		assert.Equal(t, want[0].ID, cached[0].ID)
+	}
 
 	DeleteModelInstallationsCache(TEST_TENANT_ID)
-	deleteInstallationRows(t)
-
-	afterInvalidation, err := CombinedListModelInstallations(TEST_TENANT_ID, 1, 256)
-	require.NoError(t, err)
-	assert.Empty(t, afterInvalidation, "one delete must drop every cached page")
+	for page := 1; page <= 2; page++ {
+		afterInvalidation, err := CombinedListModelInstallations(TEST_TENANT_ID, page, 1)
+		require.NoError(t, err)
+		assert.Empty(t, afterInvalidation, "one delete must drop every cached page")
+	}
 }
