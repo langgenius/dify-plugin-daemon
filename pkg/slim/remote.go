@@ -13,6 +13,13 @@ import (
 
 const dispatchPrefix = "/v2/invoke/dispatch"
 
+// SSE frames from the daemon can exceed bufio.Scanner's default 64 KiB token
+// limit; these mirror the local runtime defaults used in config.go.
+const (
+	remoteStreamBufferSize    = 1024
+	remoteStreamMaxBufferSize = 5242880
+)
+
 type DaemonClient struct {
 	addr   string
 	key    string
@@ -136,6 +143,7 @@ func RunRemote(ctx *InvokeContext, remote *RemoteConfig, out *OutputWriter) erro
 	defer body.Close()
 
 	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, remoteStreamBufferSize), remoteStreamMaxBufferSize)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data: ") {
