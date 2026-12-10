@@ -30,6 +30,12 @@ func TestServerHostBinding(t *testing.T) {
 			connectToHost:  "127.0.0.1",
 			wantStatusCode: http.StatusOK,
 		},
+		{
+			name:           "ipv6 loopback literal",
+			host:           "::1",
+			connectToHost:  "[::1]",
+			wantStatusCode: http.StatusOK,
+		},
 	}
 
 	for _, tt := range tests {
