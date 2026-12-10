@@ -1,6 +1,10 @@
 package slim
 
 import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -33,13 +37,83 @@ func TestPluginWorkingPath(t *testing.T) {
 		{"/plugins", "author/plugin:1.0.0", "author/plugin-1.0.0"},
 		{"/plugins", "simple", "simple"},
 		{"/plugins", "a:b:c", "a-b-c"},
+		{"/plugins", "..prefixed", "..prefixed"},
 	}
 	for _, tt := range tests {
-		got := pluginWorkingPath(tt.folder, tt.pluginID)
-		if got != tt.folder+"/"+tt.wantEnd {
-			t.Errorf("pluginWorkingPath(%q, %q) = %q; want suffix %q",
-				tt.folder, tt.pluginID, got, tt.wantEnd)
+		got, err := pluginWorkingPath(tt.folder, tt.pluginID)
+		if err != nil {
+			t.Fatalf("pluginWorkingPath(%q, %q) unexpected error: %v", tt.folder, tt.pluginID, err)
 		}
+		want := filepath.Join(tt.folder, filepath.FromSlash(tt.wantEnd))
+		if got != want {
+			t.Errorf("pluginWorkingPath(%q, %q) = %q; want %q",
+				tt.folder, tt.pluginID, got, want)
+		}
+	}
+}
+
+func TestPluginWorkingPath_RejectsTraversal(t *testing.T) {
+	invalidIDs := []string{
+		"",
+		"   ",
+		".",
+		"..",
+		"../outside",
+		"author/../../outside",
+		"author/./plugin",
+		"/abs/path",
+		"author/",
+		"author//plugin",
+		"..\\outside",
+		"author\\plugin",
+		"author/plugin\x00name",
+	}
+	for _, id := range invalidIDs {
+		got, err := pluginWorkingPath("/plugins", id)
+		if err == nil {
+			t.Errorf("pluginWorkingPath(\"/plugins\", %q) = %q; want error", id, got)
+			continue
+		}
+		var slimErr *SlimError
+		if !errors.As(err, &slimErr) || slimErr.Code != ErrInvalidInput {
+			t.Errorf("pluginWorkingPath(\"/plugins\", %q) error = %v; want %s", id, err, ErrInvalidInput)
+		}
+	}
+}
+
+func TestLocalEntryPointsRejectTraversalPluginID(t *testing.T) {
+	parentDir := t.TempDir()
+	pluginFolder := filepath.Join(parentDir, "plugins")
+	outsideDir := filepath.Join(parentDir, "outside")
+	if err := os.MkdirAll(pluginFolder, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(outsideDir, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	localCfg := &LocalConfig{
+		Folder:         pluginFolder,
+		MarketplaceURL: "http://127.0.0.1:1",
+	}
+
+	err := RunLocal(&InvokeContext{PluginID: "../outside"}, localCfg, NewOutputWriter(&bytes.Buffer{}))
+	var slimErr *SlimError
+	if !errors.As(err, &slimErr) || slimErr.Code != ErrInvalidInput {
+		t.Fatalf("RunLocal error = %v; want %s", err, ErrInvalidInput)
+	}
+
+	_, err = ExtractLocal(ExtractOptions{PluginID: "../outside"}, localCfg)
+	if !errors.As(err, &slimErr) || slimErr.Code != ErrInvalidInput {
+		t.Fatalf("ExtractLocal error = %v; want %s", err, ErrInvalidInput)
+	}
+
+	if _, statErr := os.Stat(sentinel); statErr != nil {
+		t.Fatalf("outside directory should not be modified: %v", statErr)
 	}
 }
 

@@ -26,7 +26,10 @@ import (
 const downloadTimeout = 60 * time.Second
 
 func RunLocal(ctx *InvokeContext, local *LocalConfig, out *OutputWriter) error {
-	workingPath := pluginWorkingPath(local.Folder, ctx.PluginID)
+	workingPath, err := pluginWorkingPath(local.Folder, ctx.PluginID)
+	if err != nil {
+		return err
+	}
 
 	dec, err := decoder.NewFSPluginDecoder(workingPath)
 	if err != nil {
@@ -296,9 +299,29 @@ func execPlugin(
 	return nil
 }
 
-func pluginWorkingPath(folder, pluginID string) string {
+func pluginWorkingPath(folder, pluginID string) (string, error) {
+	if strings.TrimSpace(pluginID) == "" {
+		return "", NewError(ErrInvalidInput, "plugin ID must not be empty")
+	}
+	if strings.ContainsAny(pluginID, "\\\x00") {
+		return "", NewError(ErrInvalidInput, fmt.Sprintf("invalid plugin ID %q: contains forbidden path characters", pluginID))
+	}
+
 	normalized := strings.ReplaceAll(pluginID, ":", "-")
-	return filepath.Join(folder, normalized)
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", NewError(ErrInvalidInput, fmt.Sprintf("invalid plugin ID %q: contains unsafe path segment", pluginID))
+		}
+	}
+
+	base := filepath.Clean(folder)
+	target := filepath.Join(base, filepath.FromSlash(normalized))
+
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", NewError(ErrInvalidInput, fmt.Sprintf("invalid plugin ID %q: resolves outside plugin folder", pluginID))
+	}
+	return target, nil
 }
 
 func truncate(s string, max int) string {
