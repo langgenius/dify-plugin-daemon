@@ -17,6 +17,7 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/pkg/plugin_packager/signer"
 	"github.com/langgenius/dify-plugin-daemon/pkg/plugin_packager/signer/withkey"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/encryption"
+	"github.com/stretchr/testify/require"
 )
 
 //go:embed testdata/manifest.yaml
@@ -243,6 +244,20 @@ func TestWrongSign(t *testing.T) {
 		t.Errorf("should fail to verify")
 		return
 	}
+}
+
+func TestResigningReplacesVerification(t *testing.T) {
+	signed, err := signer.SignPlugin(createMinimalPlugin(t), decoder.DefaultVerification())
+	require.NoError(t, err)
+
+	replacement := &decoder.Verification{AuthorizedCategory: decoder.AUTHORIZED_CATEGORY_PARTNER}
+	signed, err = signer.SignPlugin(signed, replacement)
+	require.NoError(t, err)
+	resigned, err := decoder.NewZipPluginDecoder(signed)
+	require.NoError(t, err)
+	verification, err := resigned.Verification()
+	require.NoError(t, err)
+	require.Equal(t, replacement, verification)
 }
 
 // loadPublicKeyFile loads a key file from the embed.FS and returns the public key

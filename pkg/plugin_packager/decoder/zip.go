@@ -46,6 +46,17 @@ func newZipPluginDecoder(
 		return nil, errors.New(strings.ReplaceAll(err.Error(), "zip", "difypkg"))
 	}
 
+	// Walk visits every entry, but zip.Reader.Open looks up a single entry by path.
+	// Check names in the archive-rooted, slash-separated namespace used by Open.
+	seen := make(map[string]struct{}, len(reader.File))
+	for _, file := range reader.File {
+		name := path.Join("/", strings.ReplaceAll(file.Name, "\\", "/"))
+		if _, exists := seen[name]; exists {
+			return nil, fmt.Errorf("duplicate path in plugin package: %q", file.Name)
+		}
+		seen[name] = struct{}{}
+	}
+
 	decoder := &ZipPluginDecoder{
 		reader:                                reader,
 		err:                                   err,
