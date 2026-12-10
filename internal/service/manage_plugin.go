@@ -720,6 +720,8 @@ func ListAgentStrategies(tenant_id string, page int, page_size int) *entities.Re
 
 	providers, err := db.GetAll[models.AgentStrategyInstallation](
 		db.Equal("tenant_id", tenant_id),
+		db.OrderBy("created_at", true),
+		db.OrderBy("id", true),
 		db.Page(page, page_size),
 	)
 
@@ -815,6 +817,8 @@ func ListDatasources(tenant_id string, page int, page_size int) *entities.Respon
 
 	providers, err := db.GetAll[models.DatasourceInstallation](
 		db.Equal("tenant_id", tenant_id),
+		db.OrderBy("created_at", true),
+		db.OrderBy("id", true),
 		db.Page(page, page_size),
 	)
 
