@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	routinepkg "github.com/langgenius/dify-plugin-daemon/pkg/routine"
@@ -61,40 +64,65 @@ var (
 func FetchFunction(ctx context.Context, manifest plugin_entities.PluginDeclaration, checksum string) (*ServerlessFunction, error) {
 	filename := getFunctionFilename(manifest, checksum)
 
+	instances, err := fetchRunnerInstances(ctx, filename)
+	if err != nil {
+		log.WarnContext(ctx, "Serverless runner lookup failed", "filename", filename, "error", err)
+		return nil, err
+	}
+	if len(instances) == 0 {
+		return nil, ErrFunctionNotFound
+	}
+	instance := instances[0]
+	if instance.Name == "" || instance.Endpoint == "" {
+		return nil, errors.New("serverless runtime is incomplete")
+	}
+	return &ServerlessFunction{
+		FunctionName: instance.Name,
+		FunctionDRN:  instance.ResourceName,
+		FunctionURL:  instance.Endpoint,
+	}, nil
+}
+
+func fetchRunnerInstances(ctx context.Context, filename string) ([]RunnerInstance, error) {
 	url, err := url.JoinPath(baseurl.String(), "/v1/runner/instances")
 	if err != nil {
 		return nil, err
 	}
-
-	response, err := http_requests.GetAndParse[RunnerInstances](
-		client,
-		url,
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	resp, err := http_requests.Request(client, url, http.MethodGet,
 		http_requests.HttpContext(ctx),
-		http_requests.HttpHeader(map[string]string{
-			"Authorization": SERVERLESS_CONNECTOR_API_KEY,
-		}),
-		http_requests.HttpParams(map[string]string{
-			"filename": filename,
-		}),
+		http_requests.HttpHeader(map[string]string{"Authorization": SERVERLESS_CONNECTOR_API_KEY}),
+		http_requests.HttpParams(map[string]string{"filename": filename}),
 	)
-
 	if err != nil {
 		return nil, err
 	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if err != nil {
+			return nil, fmt.Errorf("runner lookup HTTP %d: reading error response: %w", resp.StatusCode, err)
+		}
+		return nil, fmt.Errorf("runner lookup HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
 
+	var response RunnerInstances
+	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		return nil, fmt.Errorf("invalid runner lookup response: %w", err)
+	}
 	if response.Error != "" {
-		return nil, fmt.Errorf("unexpected response from plugin controller: %s", response.Error)
+		return nil, fmt.Errorf("runner lookup failed: %s", response.Error)
 	}
-
-	if len(response.Items) == 0 {
-		return nil, ErrFunctionNotFound
+	// Older connectors explicitly return null for an empty list.
+	if response.Items == nil {
+		return nil, errors.New("runner lookup response is missing Items")
 	}
-
-	return &ServerlessFunction{
-		FunctionName: response.Items[0].Name,
-		FunctionDRN:  response.Items[0].ResourceName,
-		FunctionURL:  response.Items[0].Endpoint,
-	}, nil
+	var instances []RunnerInstance
+	if err := json.Unmarshal(response.Items, &instances); err != nil {
+		return nil, fmt.Errorf("invalid runner lookup Items: %w", err)
+	}
+	return instances, nil
 }
 
 type LaunchFunctionEvent string

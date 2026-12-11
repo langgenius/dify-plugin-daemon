@@ -84,6 +84,9 @@ Authorization: <API_KEY>
 }
 ```
 
+- 未找到可用实例时，返回 `200 OK` 和 `{"items":[]}`。为兼容旧版 connector，daemon 也接受显式的 `{"items":null}`。
+- 查找失败（例如返回非 `200` 状态码、包含非空 `error` 或缺少 `items`）时，daemon 会中止安装，不会读取插件包或调用 `/v1/launch`。
+
 ---
 
 ### `POST /v1/launch`
@@ -265,6 +268,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items]
                 properties:
                   items:
                     type: array

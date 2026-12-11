@@ -24,6 +24,7 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/plugin_packager/decoder"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/cache"
+	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/routine"
 	"github.com/stretchr/testify/require"
 )
@@ -173,13 +174,22 @@ func TestConcurrentMissingServerlessInstallsReadAndLaunchOnce(t *testing.T) {
 	data, id := loadServerlessFixture(t)
 	storage := &countingPackageStorage{data: data}
 	var queries, launches atomic.Int32
+	var firstTrace atomic.Value
 	release := make(chan struct{})
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	panel := serverlessPanel(t, storage, func(w http.ResponseWriter, r *http.Request) {
+		traceID, _, valid := log.ParseTraceparent(r.Header.Get("traceparent"))
+		if !valid {
+			t.Error("missing trace on serverless request")
+		}
+		firstTrace.CompareAndSwap(nil, traceID)
+		if firstTrace.Load() != traceID {
+			t.Error("lookup and launch used different traces")
+		}
 		if r.URL.Path == "/v1/runner/instances" {
 			queries.Add(1)
-			_, _ = w.Write([]byte(`{"Items":[]}`))
+			_, _ = w.Write([]byte(`{"Items":null}`))
 			return
 		}
 		launches.Add(1)
@@ -246,14 +256,32 @@ func TestCancelServerlessWaiterDoesNotCancelOtherTenants(t *testing.T) {
 }
 
 func TestServerlessLookupErrorDoesNotReadOrLaunch(t *testing.T) {
-	storage := &countingPackageStorage{}
-	panel := serverlessPanel(t, storage, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/v1/runner/instances", r.URL.Path)
-		_, _ = w.Write([]byte(`{"error":"connector unavailable"}`))
-	})
-	_, err := panel.InstallToServerless(t.Context(), "author/plugin:1.0.0@0123456789abcdef0123456789abcdef")
-	require.ErrorContains(t, err, "connector unavailable")
-	require.Zero(t, storage.loads.Load())
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{200, `{"error":"connector unavailable"}`, "connector unavailable"},
+		{200, `{}`, "missing Items"},
+		{429, `{"message":"throttled"}`, "HTTP 429"},
+		{503, `{"Items":[]}`, "HTTP 503"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			var launches atomic.Int32
+			storage := &countingPackageStorage{}
+			panel := serverlessPanel(t, storage, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/launch" {
+					launches.Add(1)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			_, err := panel.InstallToServerless(t.Context(), "author/plugin:1.0.0@0123456789abcdef0123456789abcdef")
+			require.ErrorContains(t, err, tc.want)
+			require.Zero(t, storage.loads.Load())
+			require.Zero(t, launches.Load())
+		})
+	}
 }
 
 func TestServerlessLaunchFailureCannotBecomeSuccess(t *testing.T) {

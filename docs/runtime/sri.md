@@ -84,6 +84,9 @@ Returns information about plugin instances that are ready to run.
 }
 ```
 
+- If no instance is available, return `200 OK` with `{"items":[]}`. The daemon also accepts explicit `{"items":null}` for compatibility with older connectors.
+- If lookup fails (for example, the response has a non-`200` status, a non-empty `error`, or no `items` field), the daemon stops installation without loading the plugin package or calling `/v1/launch`.
+
 ---
 
 ### `POST /v1/launch`
@@ -265,6 +268,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items]
                 properties:
                   items:
                     type: array
