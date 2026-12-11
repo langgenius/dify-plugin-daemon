@@ -35,6 +35,7 @@ func assertAzureOpenAIReadTimeoutEnv(t *testing.T, buildEnv func(*testing.T) []s
 		{name: "numeric", value: "600.5", present: true},
 		{name: "unset"},
 		{name: "empty", present: true},
+		{name: "invalid", value: "abc", present: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("AZURE_OPENAI_READ_TIMEOUT", tt.value)
