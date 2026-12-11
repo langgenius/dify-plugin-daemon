@@ -54,6 +54,7 @@ var pluginCommandEnvAllowlist = []string{
 	"TIKTOKEN_CACHE_DIR",
 	"SSL_CERT_FILE",
 	"REQUESTS_CA_BUNDLE",
+	"AZURE_OPENAI_READ_TIMEOUT",
 	"HTTP_PROXY",
 	"HTTPS_PROXY",
 	"NO_PROXY",
