@@ -3,6 +3,7 @@ package decoder
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"path"
 	"slices"
 )
@@ -17,12 +18,15 @@ func CalculateChecksum(plugin PluginDecoder) (string, error) {
 	}
 
 	if err := plugin.Walk(func(filename string, dir string) error {
-		var err error
-		content, err := plugin.ReadFile(path.Join(dir, filename))
+		name := path.Join(dir, filename)
+		if _, exists := m[name]; exists {
+			return fmt.Errorf("duplicate path in plugin package: %q", name)
+		}
+		content, err := plugin.ReadFile(name)
 		if err != nil {
 			return err
 		}
-		m[path.Join(dir, filename)] = sha256(content)
+		m[name] = sha256(content)
 		return nil
 	}); err != nil {
 		return "", err

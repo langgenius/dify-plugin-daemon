@@ -48,6 +48,7 @@ type AIModelInstallationWithDeclaration struct {
 func modelInstallationsCacheField(page int, pageSize int) string {
 	return strings.Join(
 		[]string{
+			"v2", // Pages written before deterministic ordering may overlap.
 			strconv.Itoa(page),
 			strconv.Itoa(pageSize),
 		},
@@ -69,6 +70,12 @@ func CombinedListModelInstallations(
 
 	cached, err := cache.GetMapField[[]AIModelInstallationWithDeclaration](cacheKey, cacheField)
 	if err == nil {
+		// Older CBOR entries may predate eager JSON default initialization.
+		for i := range *cached {
+			if declaration := (*cached)[i].Declaration; declaration != nil {
+				declaration.FillInDefaultValues()
+			}
+		}
 		return *cached, nil
 	}
 	if !errors.Is(err, cache.ErrNotFound) {
@@ -96,6 +103,8 @@ func listModelInstallations(
 ) ([]AIModelInstallationWithDeclaration, error) {
 	installations, err := db.GetAll[models.AIModelInstallation](
 		db.Equal("tenant_id", tenantId),
+		db.OrderBy("created_at", true),
+		db.OrderBy("id", true),
 		db.Page(page, pageSize),
 	)
 	if err != nil {

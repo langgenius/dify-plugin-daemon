@@ -8,17 +8,21 @@ import (
 	"testing"
 )
 
-func buildTestZip(t *testing.T, entries map[string]string) []byte {
+type testZipEntry struct {
+	name, content string
+}
+
+func buildTestZip(t *testing.T, entries ...testZipEntry) []byte {
 	t.Helper()
 	buf := new(bytes.Buffer)
 	w := zip.NewWriter(buf)
-	for name, content := range entries {
-		fw, err := w.Create(name)
+	for _, entry := range entries {
+		fw, err := w.Create(entry.name)
 		if err != nil {
-			t.Fatalf("create entry %q: %v", name, err)
+			t.Fatalf("create entry %q: %v", entry.name, err)
 		}
-		if _, err := fw.Write([]byte(content)); err != nil {
-			t.Fatalf("write entry %q: %v", name, err)
+		if _, err := fw.Write([]byte(entry.content)); err != nil {
+			t.Fatalf("write entry %q: %v", entry.name, err)
 		}
 	}
 	if err := w.Close(); err != nil {
@@ -33,9 +37,7 @@ func TestExtractToRejectsPathTraversal(t *testing.T) {
 	defer os.Remove(outside)
 
 	dec := &ZipPluginDecoder{
-		reader: mustZipReader(t, buildTestZip(t, map[string]string{
-			"../../evil-escaped-marker.txt": "pwned",
-		})),
+		reader: mustZipReader(t, buildTestZip(t, testZipEntry{"../../evil-escaped-marker.txt", "pwned"})),
 	}
 
 	err := dec.ExtractTo(dst)
@@ -50,10 +52,10 @@ func TestExtractToRejectsPathTraversal(t *testing.T) {
 func TestExtractToAllowsNormalEntries(t *testing.T) {
 	dst := t.TempDir()
 	dec := &ZipPluginDecoder{
-		reader: mustZipReader(t, buildTestZip(t, map[string]string{
-			"manifest.yaml":  "name: test",
-			"sub/dir/ok.txt": "fine",
-		})),
+		reader: mustZipReader(t, buildTestZip(t,
+			testZipEntry{"manifest.yaml", "name: test"},
+			testZipEntry{"sub/dir/ok.txt", "fine"},
+		)),
 	}
 
 	if err := dec.ExtractTo(dst); err != nil {

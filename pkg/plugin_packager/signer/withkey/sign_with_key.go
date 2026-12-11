@@ -38,7 +38,12 @@ func SignPluginWithPrivateKey(
 	data := new(bytes.Buffer)
 	// read one by one
 	err = decoder.Walk(func(filename, dir string) error {
-		file, err := decoder.ReadFile(path.Join(dir, filename))
+		name := path.Join(dir, filename)
+		if verification != nil && name == consts.VERIFICATION_FILE {
+			// The replacement verification is written and hashed after the other files.
+			return nil
+		}
+		file, err := decoder.ReadFile(name)
 		if err != nil {
 			return err
 		}
@@ -52,7 +57,7 @@ func SignPluginWithPrivateKey(
 		data.Write(hashed)
 
 		// create a new file in the zip writer
-		fileWriter, err := zipWriter.Create(path.Join(dir, filename))
+		fileWriter, err := zipWriter.Create(name)
 		if err != nil {
 			return err
 		}
@@ -131,4 +136,3 @@ func SignPluginWithPrivateKey(
 
 	return zipBuffer.Bytes(), nil
 }
-
