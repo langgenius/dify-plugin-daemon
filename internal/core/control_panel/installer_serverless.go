@@ -8,6 +8,7 @@ import (
 
 	serverless "github.com/langgenius/dify-plugin-daemon/internal/core/serverless_connector"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
+	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/stream"
 	"golang.org/x/sync/singleflight"
 )
@@ -33,7 +34,7 @@ func (c *ControlPanel) InstallToServerless(
 		}
 		sharedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
-		return c.ensureServerless(sharedCtx, pluginUniqueIdentifier)
+		return c.ensureServerless(log.EnsureTrace(sharedCtx), pluginUniqueIdentifier)
 	})
 	select {
 	case <-ctx.Done():
@@ -67,9 +68,6 @@ func (c *ControlPanel) ensureServerless(ctx context.Context, identifier plugin_e
 	manifest.Version = identifier.Version()
 	function, err := serverless.FetchFunction(ctx, manifest, identifier.Checksum())
 	if err == nil {
-		if function.FunctionName == "" || function.FunctionURL == "" {
-			return nil, errors.New("serverless runtime is incomplete")
-		}
 		return function, nil
 	}
 	if !errors.Is(err, serverless.ErrFunctionNotFound) {

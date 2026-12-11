@@ -28,6 +28,7 @@ func LaunchPlugin(
 	timeout int, // in seconds
 	ignoreIdempotent bool, // if true, never check if the plugin has launched
 ) (*stream.Stream[LaunchFunctionResponse], error) {
+	ctx = log.EnsureTrace(ctx)
 	checksum, err := decoder.Checksum()
 	if err != nil {
 		return nil, err
@@ -107,6 +108,7 @@ func LaunchPlugin(
 		}
 	}
 
+	log.InfoContext(ctx, "Requesting serverless plugin build", "plugin_unique_identifier", pluginUniqueIdentifier.String(), "force_reinstall", ignoreIdempotent)
 	response, err := SetupFunction(ctx, pluginUniqueIdentifier, manifest, checksum, bytes.NewReader(originPackage), timeout)
 	if err != nil {
 		return nil, unlock(err)

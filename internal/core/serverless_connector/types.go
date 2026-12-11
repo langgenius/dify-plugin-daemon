@@ -1,6 +1,7 @@
 package serverless
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
@@ -17,8 +18,8 @@ type RunnerInstance struct {
 }
 
 type RunnerInstances struct {
-	Error string           `json:"error"`
-	Items []RunnerInstance `json:"Items"`
+	Error string          `json:"error"`
+	Items json.RawMessage `json:"Items"`
 }
 
 type LaunchStage string
