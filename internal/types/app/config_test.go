@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kelseyhightower/envconfig"
+	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,6 +30,40 @@ func newValidConfigForValidation() *Config {
 	}
 	config.SetDefault()
 	return config
+}
+
+func TestEndpointDisconnectConfig(t *testing.T) {
+	const overrides = "ENDPOINT_DISCONNECT_POLICY_OVERRIDES"
+	t.Setenv(overrides, "")
+	var config Config
+	require.NoError(t, envconfig.Process("", &config))
+	config.SetDefault()
+	require.True(t, config.EndpointCancelGETSSEOnDisconnect)
+	require.Empty(t, config.EndpointDisconnectPolicyOverrides)
+
+	t.Setenv("ENDPOINT_CANCEL_GET_SSE_ON_DISCONNECT", "false")
+	t.Setenv(overrides, `[
+		{"plugin_id":"author/plugin","path":"sse","method":"GET","policy":"cancel"},
+		{"plugin_unique_identifier":"author/plugin:1.0.0@0123456789abcdef0123456789abcdef","path":"/sse","method":"GET","policy":"continue"}
+	]`)
+	require.NoError(t, envconfig.Process("", &config))
+	config.SetDefault()
+	require.False(t, config.EndpointCancelGETSSEOnDisconnect)
+	rules := config.EndpointDisconnectPolicyOverrides
+	require.Equal(t, plugin_entities.EndpointDisconnectPolicyContinue, rules.Lookup("author/plugin:1.0.0@0123456789abcdef0123456789abcdef", "GET", "/sse"))
+	require.Equal(t, plugin_entities.EndpointDisconnectPolicyCancel, rules.Lookup("author/plugin:2.0.0@0123456789abcdef0123456789abcdef", "GET", "/sse"))
+	for _, invalid := range []string{
+		"[", "{}", "null", "[] true", "[{}]",
+		`[{"plugin_id":"a/b","method":"GET","path":"/sse","policy":"abort"}]`,
+		`[{"plugin_id":"a/b","method":"invalid","path":"/sse","policy":"cancel"}]`,
+		`[{"plugin_unique_identifier":"bad","method":"GET","path":"/sse","policy":"cancel"}]`,
+		`[{"plugin_id":"a/b","method":"GET","path":"/*","policy":"cancel"}]`,
+		`[{"plugin_id":"a/b","method":"GET","path":"/sse","policy":"cancel","typo":true}]`,
+		`[{"plugin_id":"a/b","method":"GET","path":"sse","policy":"cancel"},{"plugin_id":"a/b","method":"GET","path":"/sse","policy":"continue"}]`,
+	} {
+		t.Setenv(overrides, invalid)
+		require.ErrorContains(t, envconfig.Process("", &config), overrides, invalid)
+	}
 }
 
 func TestGetUvCacheDir(t *testing.T) {

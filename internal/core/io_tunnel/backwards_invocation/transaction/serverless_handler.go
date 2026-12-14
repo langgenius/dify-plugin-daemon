@@ -1,12 +1,12 @@
 package transaction
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -30,14 +30,19 @@ func NewServerlessTransactionHandler(maxTimeout time.Duration) *ServerlessTransa
 
 type serverlessTransactionWriteCloser struct {
 	done   chan bool
-	closed int32
+	closed bool
 	mu     sync.Mutex
 
 	writer func([]byte) (int, error)
 	flush  func()
 }
 
-func startHeartbeat(w *serverlessTransactionWriteCloser, interval time.Duration) {
+// Drive heartbeats on the handler goroutine. Close waits for any concurrent
+// response write and prevents late transaction results from touching Gin.
+func (h *ServerlessTransactionHandler) wait(ctx context.Context, w *serverlessTransactionWriteCloser, interval time.Duration) {
+	defer w.Close()
+	timeout := time.NewTimer(h.maxTimeout)
+	defer timeout.Stop()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -45,8 +50,14 @@ func startHeartbeat(w *serverlessTransactionWriteCloser, interval time.Duration)
 		select {
 		case <-w.done:
 			return
+		case <-ctx.Done():
+			return
+		case <-timeout.C:
+			return
 		case <-ticker.C:
-			_ = w.WriteAndFlush([]byte("\n\n"))
+			if err := w.WriteAndFlush([]byte("\n\n")); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -55,7 +66,7 @@ func (w *serverlessTransactionWriteCloser) Write(data []byte) (n int, err error)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if atomic.LoadInt32(&w.closed) != 0 {
+	if w.closed {
 		return 0, io.ErrClosedPipe
 	}
 
@@ -63,7 +74,7 @@ func (w *serverlessTransactionWriteCloser) Write(data []byte) (n int, err error)
 		if recovered := recover(); recovered != nil {
 			n = 0
 			err = fmt.Errorf("serverless transaction write panic: %v", recovered)
-			_ = w.Close()
+			w.closeLocked()
 		}
 	}()
 
@@ -74,14 +85,14 @@ func (w *serverlessTransactionWriteCloser) WriteAndFlush(data []byte) (err error
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if atomic.LoadInt32(&w.closed) != 0 {
+	if w.closed {
 		return io.ErrClosedPipe
 	}
 
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("serverless transaction write panic: %v", recovered)
-			_ = w.Close()
+			w.closeLocked()
 		}
 	}()
 
@@ -96,13 +107,13 @@ func (w *serverlessTransactionWriteCloser) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if atomic.LoadInt32(&w.closed) != 0 {
+	if w.closed {
 		return
 	}
 
 	defer func() {
 		if recover() != nil {
-			_ = w.Close()
+			w.closeLocked()
 		}
 	}()
 
@@ -110,10 +121,17 @@ func (w *serverlessTransactionWriteCloser) Flush() {
 }
 
 func (w *serverlessTransactionWriteCloser) Close() error {
-	if atomic.CompareAndSwapInt32(&w.closed, 0, 1) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closeLocked()
+	return nil
+}
+
+func (w *serverlessTransactionWriteCloser) closeLocked() {
+	if !w.closed {
+		w.closed = true
 		close(w.done)
 	}
-	return nil
 }
 
 func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string) {
@@ -146,7 +164,7 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 				return
 			}
 
-			session, err := session_manager.GetSession(sessionId)
+			shared, err := session_manager.GetSession(sessionId)
 			if err != nil {
 				ctx.Writer.WriteHeader(http.StatusBadRequest)
 				var invokePayload struct {
@@ -196,7 +214,9 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 
 			ctx.Writer.Header().Set("Content-Type", "text/event-stream")
 
-			// replace trace context, propagate it to gin
+			// Bind the backwards invocation on a transaction-local copy.
+			// Concurrent requests may share the same in-memory session.
+			session := *shared
 			ctxRequestContext := ctx.Request.Context()
 			ctxRequestContext = log.WithTrace(ctxRequestContext, session.TraceContext)
 			ctxRequestContext = log.WithIdentity(ctxRequestContext, session.IdentityContext)
@@ -205,27 +225,23 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 			// bind the backwards invocation
 			pluginManager := plugin_manager.Manager()
 			session.BindBackwardsInvocation(pluginManager.BackwardsInvocation())
-			go startHeartbeat(writer, 25*time.Second)
-
-			serverlessResponseWriter := NewServerlessTransactionWriter(session, writer)
+			serverlessResponseWriter := NewServerlessTransactionWriter(&session, writer)
 
 			if err := backwards_invocation.InvokeDify(
 				session.Declaration,
 				session.InvokeFrom,
-				session,
+				&session,
 				serverlessResponseWriter,
 				sessionMessage.Data,
 			); err != nil {
-				writer.mu.Lock()
-				if atomic.CompareAndSwapInt32(&writer.closed, 0, 1) {
-					close(writer.done)
-				}
+				_ = writer.Close()
 				if !ctx.Writer.Written() {
 					ctx.Writer.WriteHeader(http.StatusInternalServerError)
 					_, _ = ctx.Writer.Write([]byte("failed to parse request"))
 				}
-				writer.mu.Unlock()
+				return
 			}
+			h.wait(ctx.Request.Context(), writer, 25*time.Second)
 		},
 		func() {},
 		func(err string) {
@@ -238,11 +254,4 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 		},
 		func(plugin_entities.PluginLogEvent) {}, //log
 	)
-
-	select {
-	case <-writer.done:
-		return
-	case <-time.After(h.maxTimeout):
-		return
-	}
 }

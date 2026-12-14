@@ -108,6 +108,13 @@ type Config struct {
 
 	// plugin endpoint
 	PluginEndpointEnabled bool `envconfig:"PLUGIN_ENDPOINT_ENABLED" default:"true"`
+	// Cancel undeclared GET 200 event streams on disconnect, except Last-Event-ID resumes.
+	// Use an envconfig default so SetDefault preserves an explicit false.
+	EndpointCancelGETSSEOnDisconnect bool `envconfig:"ENDPOINT_CANCEL_GET_SSE_ON_DISCONNECT" default:"true"`
+	// Optional JSON array of exact route overrides, e.g.
+	// [{"plugin_id":"author/plugin","method":"GET","path":"/sse","policy":"cancel"}].
+	// A plugin_unique_identifier rule takes precedence over a plugin_id rule.
+	EndpointDisconnectPolicyOverrides EndpointDisconnectPolicyOverrides `envconfig:"ENDPOINT_DISCONNECT_POLICY_OVERRIDES"`
 
 	PluginWorkingPath string `envconfig:"PLUGIN_WORKING_PATH"` // where the plugin finally running
 	// UvCacheDir overrides the uv package cache directory. When empty, cache lives under

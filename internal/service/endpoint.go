@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,6 +21,7 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/internal/core/session_manager"
 	"github.com/langgenius/dify-plugin-daemon/internal/db"
 	"github.com/langgenius/dify-plugin-daemon/internal/service/install_service"
+	"github.com/langgenius/dify-plugin-daemon/internal/types/app"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/exception"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/models"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities"
@@ -94,7 +97,7 @@ func Endpoint(
 	ctx *gin.Context,
 	endpoint *models.Endpoint,
 	pluginInstallation *models.PluginInstallation,
-	maxExecutionTime time.Duration,
+	config *app.Config,
 	path string,
 ) {
 	if !endpoint.Enabled {
@@ -150,10 +153,7 @@ func Endpoint(
 		return
 	}
 
-	sessionCtx, cancelSessionCtx := endpointSessionRequestContext(ctx.Request.Context(), maxExecutionTime)
-	defer cancelSessionCtx()
-
-	session := session_manager.NewSession(
+	serveEndpointSession(ctx, config, path, runtime,
 		session_manager.NewSessionPayload{
 			TenantID:               endpoint.TenantID,
 			UserID:                 "",
@@ -165,26 +165,98 @@ func Endpoint(
 			BackwardsInvocation:    manager.BackwardsInvocation(),
 			IgnoreCache:            false,
 			EndpointID:             &endpoint.ID,
-			RequestContext:         sessionCtx,
 		},
-	)
-	defer session.Close(session_manager.CloseSessionPayload{
-		IgnoreCache: false,
-	})
-
-	session.BindRuntime(runtime)
-
-	statusCode, headers, response, err := io_tunnel.InvokeEndpoint(
-		session, &requests.RequestInvokeEndpoint{
+		&requests.RequestInvokeEndpoint{
 			RawHttpRequest: hex.EncodeToString(buffer.Bytes()),
 			Settings:       settings,
 		},
 	)
-	if err != nil {
-		ctx.JSON(500, exception.InternalServerError(err).ToResponse())
+}
+
+func serveEndpointSession(
+	ctx *gin.Context,
+	config *app.Config,
+	path string,
+	runtime plugin_entities.PluginRuntimeSessionIOInterface,
+	payload session_manager.NewSessionPayload,
+	request *requests.RequestInvokeEndpoint,
+) {
+	httpCtx := ctx.Request.Context()
+	policy := endpointDisconnectPolicy(config, payload.PluginUniqueIdentifier, payload.Declaration.Endpoint.Endpoints, ctx.Request, path)
+	if policy == plugin_entities.EndpointDisconnectPolicyCancel && httpCtx.Err() != nil {
 		return
 	}
-	writeEndpointResponse(ctx, sessionCtx, statusCode, *headers, response)
+	sessionCtx, cancel := endpointSessionRequestContext(httpCtx, time.Duration(config.PluginMaxExecutionTimeout)*time.Second)
+	cancelSessionCtx := sync.OnceFunc(cancel)
+	defer cancelSessionCtx()
+	payload.RequestContext = sessionCtx
+	session := session_manager.NewSession(payload)
+	defer session.Close(session_manager.CloseSessionPayload{IgnoreCache: payload.IgnoreCache})
+	session.BindRuntime(runtime)
+
+	// AfterFunc checks the latest headers when the client leaves. The
+	// synchronous check after each header update covers the opposite order.
+	// Only this handler writes to Gin. The callback just cancels the session.
+	var cancelOnDisconnect atomic.Bool
+	var onHeaders func(int, http.Header)
+	if policy != plugin_entities.EndpointDisconnectPolicyContinue {
+		cancelOnDisconnect.Store(policy == plugin_entities.EndpointDisconnectPolicyCancel)
+		stop := context.AfterFunc(httpCtx, func() {
+			if cancelOnDisconnect.Load() {
+				cancelSessionCtx()
+			}
+		})
+		defer stop()
+		defer func() {
+			// Before the deferred cleanup only a disconnect can cancel this
+			// detached context. Its execution limit returns DeadlineExceeded.
+			if sessionCtx.Err() == context.Canceled {
+				log.InfoContext(sessionCtx, "endpoint session canceled on client disconnect",
+					"session_id", session.ID, "plugin_unique_identifier", session.PluginUniqueIdentifier, "method", ctx.Request.Method)
+			}
+		}()
+		if policy == "" {
+			onHeaders = func(status int, headers http.Header) {
+				sse := isEndpointEventStream(status, headers)
+				cancelOnDisconnect.Store(sse)
+				if sse && httpCtx.Err() != nil {
+					cancelSessionCtx()
+				}
+			}
+		} else if httpCtx.Err() != nil {
+			cancelSessionCtx()
+			return
+		}
+	}
+
+	statusCode, headers, response, err := io_tunnel.InvokeEndpointWithHeaderCallback(session, request, onHeaders)
+	if err == nil && headers != nil && onHeaders != nil {
+		onHeaders(statusCode, *headers)
+	}
+	if err == nil {
+		err = sessionCtx.Err()
+	}
+	if err == nil && (headers == nil || response == nil) {
+		err = errors.New("empty endpoint response")
+	}
+	if err != nil {
+		if response != nil {
+			response.Close()
+		}
+		if sessionCtx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
+			return
+		}
+		failure := exception.InternalServerError(err).ToResponse()
+		if httpCtx.Err() == nil {
+			ctx.JSON(http.StatusInternalServerError, failure)
+		}
+		return
+	}
+	var disconnect func()
+	if cancelOnDisconnect.Load() {
+		disconnect = cancelSessionCtx
+	}
+	writeEndpointResponse(ctx, sessionCtx, statusCode, *headers, response, disconnect)
 }
 
 func writeEndpointResponse(
@@ -193,6 +265,7 @@ func writeEndpointResponse(
 	statusCode int,
 	headers http.Header,
 	response *stream.Stream[[]byte],
+	disconnect func(),
 ) {
 	defer response.Close()
 	type chunk struct {
@@ -219,9 +292,21 @@ func writeEndpointResponse(
 
 	connected := true
 	clientDone := ctx.Request.Context().Done()
+	clientGone := func() bool {
+		connected = false
+		clientDone = nil
+		if disconnect != nil {
+			disconnect()
+			return true
+		}
+		return false
+	}
 	fail := func(err error) {
+		if sessionCtx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
+			return
+		}
 		failure := exception.InternalServerError(err).ToResponse()
-		if !connected {
+		if !connected || ctx.Request.Context().Err() != nil {
 			return
 		}
 		if ctx.Writer.Written() {
@@ -244,10 +329,14 @@ func writeEndpointResponse(
 			fail(sessionCtx.Err())
 			return
 		case <-clientDone:
-			// Keep the plugin session alive for backwards invocations after disconnect (#808).
-			connected = false
-			clientDone = nil
+			if clientGone() {
+				return
+			}
+			// Continue draining for backwards invocations after disconnect (#808).
 		case chunk, ok := <-chunks:
+			if connected && ctx.Request.Context().Err() != nil && clientGone() {
+				return
+			}
 			if err := sessionCtx.Err(); err != nil {
 				fail(err)
 				return
@@ -262,9 +351,7 @@ func writeEndpointResponse(
 				}
 				return
 			}
-			if !connected || ctx.Request.Context().Err() != nil {
-				connected = false
-				clientDone = nil
+			if !connected {
 				continue
 			}
 			if !ctx.Writer.Written() {
@@ -278,9 +365,10 @@ func writeEndpointResponse(
 				setHeaders()
 			}
 			if _, err := ctx.Writer.Write(chunk.data); err != nil {
-				log.Error("failed to write endpoint response", "error", err)
-				connected = false
-				clientDone = nil
+				if clientGone() {
+					return
+				}
+				log.DebugContext(sessionCtx, "failed to write endpoint response", "error", err)
 				continue
 			}
 			ctx.Writer.Flush()
