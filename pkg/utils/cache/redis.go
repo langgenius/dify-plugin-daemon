@@ -44,6 +44,7 @@ func getRedisOptions(addr string, creds RedisCredentials, useSsl bool, db int, t
 		Password:                     creds.Password,
 		DB:                           db,
 		StreamingCredentialsProvider: creds.CredentialProvider,
+		PipelinePoolSize:             -1,
 	}
 
 	if useSsl {
@@ -91,6 +92,7 @@ func InitRedisSentinelClient(
 		SentinelUsername:             sentinelUsername,
 		SentinelPassword:             sentinelPassword,
 		StreamingCredentialsProvider: creds.CredentialProvider,
+		PipelinePoolSize:             -1,
 	}
 
 	if useSsl {
