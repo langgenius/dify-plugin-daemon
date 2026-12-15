@@ -22,7 +22,8 @@ func TestCombinedGetPluginDeclarationNormalizesOldCBOR(t *testing.T) {
 			PluginDeclarationWithoutAdvancedFields: plugin_entities.PluginDeclarationWithoutAdvancedFields{
 				Description: plugin_entities.I18nObject{EnUS: "description"},
 			},
-			Model: &plugin_entities.ModelProviderDeclaration{Models: models},
+			Verified: true,
+			Model:    &plugin_entities.ModelProviderDeclaration{Models: models},
 		}
 		// Store an unnormalized object exactly as an older CBOR cache would.
 		key := "declaration_cache:" + string(runtimeType) + ":" + id.String()
@@ -39,6 +40,29 @@ func TestCombinedGetPluginDeclarationNormalizesOldCBOR(t *testing.T) {
 		cached, err := CombinedGetPluginDeclaration(id, runtimeType)
 		require.NoError(t, err)
 		require.Same(t, got, cached)
+	}
+}
+
+func TestUnverifiedDeclarationReadsCurrentSharedCache(t *testing.T) {
+	server := miniredis.RunT(t)
+	require.NoError(t, cache.InitRedisClient(server.Addr(), cache.RedisCredentials{}, false, 0, nil))
+	t.Cleanup(func() { _ = cache.Close() })
+	id := plugin_entities.PluginUniqueIdentifier("example/shared:0.0.1@0123456789abcdef")
+	for _, runtimeType := range []plugin_entities.PluginRuntimeType{
+		plugin_entities.PLUGIN_RUNTIME_TYPE_LOCAL,
+		plugin_entities.PLUGIN_RUNTIME_TYPE_SERVERLESS,
+	} {
+		key := pluginDeclarationCacheKey(id, runtimeType)
+		t.Cleanup(func() { DeletePluginDeclarationCache(id, runtimeType) })
+		require.NoError(t, cache.AutoSet(key, plugin_entities.PluginDeclaration{}))
+		before, err := CombinedGetPluginDeclaration(id, runtimeType)
+		require.NoError(t, err)
+		require.False(t, before.Verified)
+
+		require.NoError(t, cache.AutoSet(key, plugin_entities.PluginDeclaration{Verified: true}))
+		after, err := CombinedGetPluginDeclaration(id, runtimeType)
+		require.NoError(t, err)
+		require.True(t, after.Verified)
 	}
 }
 
