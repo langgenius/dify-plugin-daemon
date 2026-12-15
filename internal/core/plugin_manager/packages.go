@@ -2,16 +2,18 @@ package plugin_manager
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/langgenius/dify-plugin-daemon/internal/db"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/models"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/plugin_packager/decoder"
+	"github.com/langgenius/dify-plugin-daemon/pkg/utils/cache"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/cache/helper"
+	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 )
 
 type PreparedPackage struct {
@@ -22,10 +24,11 @@ type PreparedPackage struct {
 	Assets           map[string][]byte
 	AssetIDs         []string
 
-	packageSaved       bool
-	packageExisted     bool
-	previousPackage    []byte
-	declarationCreated bool
+	signatureConfig      *decoder.ThirdPartySignatureVerificationConfig
+	packageSaved         bool
+	packageExisted       bool
+	previousPackage      []byte
+	createdDeclarationID string
 }
 
 func (p *PluginManager) PreparePackage(
@@ -71,82 +74,159 @@ func (p *PluginManager) PreparePackage(
 		Verification:     verification,
 		Package:          pkg,
 		Assets:           assets,
+		signatureConfig:  thirdPartySignatureVerificationConfig,
+	}, nil
+}
+
+var errVerifiedPackageReplacement = errors.New("an unverified package cannot replace a verified plugin package")
+
+func lockPackageWrite(
+	identifier plugin_entities.PluginUniqueIdentifier,
+) (*cache.OwnedLock, func(), error) {
+	lock, err := helper.AcquirePluginPackageLock(identifier)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to lock plugin package: %w", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	renewal := lock.KeepAlive(ctx, helper.PLUGIN_PACKAGE_LOCK_TTL)
+	return lock, func() {
+		cancel()
+		if err := <-renewal; err != nil {
+			log.Warn("failed to renew plugin package lock", "plugin", identifier.String(), "error", err)
+		}
+		if err := lock.Unlock(); err != nil {
+			log.Warn("failed to release plugin package lock", "plugin", identifier.String(), "error", err)
+		}
 	}, nil
 }
 
 func (p *PluginManager) PersistPackage(
 	prepared *PreparedPackage,
 ) (*plugin_entities.PluginDeclaration, error) {
+	lock, release, err := lockPackageWrite(prepared.UniqueIdentifier)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	declaration := prepared.Declaration
 	prepared.AssetIDs = nil
 	prepared.packageSaved = false
 	prepared.packageExisted = false
 	prepared.previousPackage = nil
-	prepared.declarationCreated = false
+	prepared.createdDeclarationID = ""
 
-	packageExists, err := p.packageBucket.Exists(prepared.UniqueIdentifier.String())
+	identifier := prepared.UniqueIdentifier.String()
+	stored, err := db.GetOne[models.PluginDeclaration](db.Equal("plugin_unique_identifier", identifier))
+	if err != nil && !errors.Is(err, db.ErrDatabaseNotFound) {
+		return nil, err
+	}
+	if stored.Declaration.Verified && !declaration.Verified {
+		return nil, errVerifiedPackageReplacement
+	}
+
+	prepared.packageExisted, err = p.packageBucket.Exists(identifier)
 	if err != nil {
 		return nil, err
 	}
-	if packageExists {
-		existingPackage, err := p.packageBucket.Get(prepared.UniqueIdentifier.String())
+	if prepared.packageExisted {
+		prepared.previousPackage, err = p.packageBucket.Get(identifier)
 		if err != nil {
 			return nil, err
 		}
-		prepared.packageExisted = true
-		prepared.previousPackage = existingPackage
+		if !declaration.Verified {
+			existing, err := decoder.NewZipPluginDecoderWithThirdPartySignatureVerificationConfig(
+				prepared.previousPackage, prepared.signatureConfig,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("failed to check stored plugin package: %w", err)
+			}
+			defer existing.Close()
+			if existing.Verified() {
+				return nil, errVerifiedPackageReplacement
+			}
+		}
 	}
 
-	// remap the assets
-	assetIDs, err := p.mediaBucket.RemapAssets(&declaration, prepared.Assets)
-	if err != nil {
-		prepared.AssetIDs = assetIDs
-		p.rollbackPreparedPackage(prepared)
-		return nil, errors.Join(err, fmt.Errorf("failed to remap assets"))
+	if err := helper.InvalidatePluginPackageDeclarationCache(prepared.UniqueIdentifier); err != nil {
+		return nil, fmt.Errorf("failed to invalidate plugin declaration cache: %w", err)
 	}
-	prepared.AssetIDs = assetIDs
 
-	// save to storage
-	err = p.packageBucket.Save(prepared.UniqueIdentifier.String(), prepared.Package)
+	cleanupAssets := !prepared.packageExisted && stored.ID == ""
+	defer func() {
+		if cleanupAssets {
+			p.deletePreparedAssets(prepared)
+		}
+	}()
+	prepared.AssetIDs, err = p.mediaBucket.RemapAssets(&declaration, prepared.Assets)
 	if err != nil {
-		p.rollbackPreparedPackage(prepared)
+		return nil, fmt.Errorf("failed to remap assets: %w", err)
+	}
+
+	if err := lock.Renew(helper.PLUGIN_PACKAGE_LOCK_TTL); err != nil {
+		return nil, err
+	}
+	if err := p.packageBucket.Save(identifier, prepared.Package); err != nil {
 		return nil, err
 	}
 	prepared.packageSaved = true
+	cleanupAssets = false
 
-	// create plugin if not exists (idempotent under concurrency)
-	if _, err := db.GetOne[models.PluginDeclaration](
-		db.Equal("plugin_unique_identifier", prepared.UniqueIdentifier.String()),
-	); err == db.ErrDatabaseNotFound {
-		createErr := db.Create(&models.PluginDeclaration{
-			PluginUniqueIdentifier: prepared.UniqueIdentifier.String(),
-			PluginID:               prepared.UniqueIdentifier.PluginID(),
-			Declaration:            declaration,
-		})
-		if createErr != nil {
-			// ignore Postgres unique-violation (23505) errors triggered by concurrent inserts
-			if isUniqueViolation(createErr) {
-				prepared.Declaration = declaration
-				return &prepared.Declaration, nil
-			}
-			// fallback: if another goroutine has just inserted, read-after-write should succeed
-			if _, again := db.GetOne[models.PluginDeclaration](
-				db.Equal("plugin_unique_identifier", prepared.UniqueIdentifier.String()),
-			); again == nil {
-				prepared.Declaration = declaration
-				return &prepared.Declaration, nil
-			}
-			p.rollbackPreparedPackage(prepared)
-			return nil, createErr
-		}
-		prepared.declarationCreated = true
-	} else if err != nil {
-		p.rollbackPreparedPackage(prepared)
+	if err := lock.Renew(helper.PLUGIN_PACKAGE_LOCK_TTL); err != nil {
 		return nil, err
+	}
+	if err := prepared.saveDeclaration(stored, declaration); err != nil {
+		current, lookupErr := db.GetOne[models.PluginDeclaration](db.Equal("plugin_unique_identifier", identifier))
+		if lookupErr != nil && !errors.Is(lookupErr, db.ErrDatabaseNotFound) {
+			return nil, errors.Join(err, lookupErr)
+		}
+		if lookupErr != nil || current.Declaration.Verified != declaration.Verified {
+			if lockErr := lock.Renew(helper.PLUGIN_PACKAGE_LOCK_TTL); lockErr != nil {
+				return nil, errors.Join(err, lockErr)
+			}
+			restoreErr := p.restorePreviousPackage(prepared)
+			cleanupAssets = restoreErr == nil && !prepared.packageExisted && current.ID == ""
+			return nil, errors.Join(err, restoreErr)
+		}
 	}
 
 	prepared.Declaration = declaration
 	return &prepared.Declaration, nil
+}
+
+func (prepared *PreparedPackage) saveDeclaration(
+	stored models.PluginDeclaration,
+	declaration plugin_entities.PluginDeclaration,
+) error {
+	if stored.ID == "" {
+		record := &models.PluginDeclaration{
+			PluginUniqueIdentifier: prepared.UniqueIdentifier.String(),
+			PluginID:               prepared.UniqueIdentifier.PluginID(),
+			Declaration:            declaration,
+		}
+		if err := db.Create(record); err != nil {
+			existing, lookupErr := db.GetOne[models.PluginDeclaration](
+				db.Equal("plugin_unique_identifier", prepared.UniqueIdentifier.String()),
+			)
+			if lookupErr != nil {
+				return errors.Join(err, lookupErr)
+			}
+			stored = existing
+		} else {
+			prepared.createdDeclarationID = record.ID
+			return nil
+		}
+	}
+
+	if stored.Declaration.Verified == declaration.Verified {
+		return nil
+	}
+	if !declaration.Verified {
+		return errVerifiedPackageReplacement
+	}
+	stored.Declaration.Verified = true
+	return db.Update(&stored)
 }
 
 func (p *PluginManager) SavePackage(
@@ -167,42 +247,84 @@ func (p *PluginManager) SavePackage(
 }
 
 func (p *PluginManager) RollbackPackage(prepared *PreparedPackage) {
-	p.rollbackPreparedPackage(prepared)
+	if prepared.createdDeclarationID == "" || !prepared.packageSaved {
+		return
+	}
+	if prepared.packageExisted && prepared.Declaration.Verified {
+		return
+	}
+	if err := p.rollbackPreparedPackage(prepared); err != nil {
+		log.Warn("failed to roll back plugin package", "plugin", prepared.UniqueIdentifier.String(), "error", err)
+	}
 }
 
-func (p *PluginManager) rollbackPreparedPackage(prepared *PreparedPackage) {
+func (p *PluginManager) rollbackPreparedPackage(prepared *PreparedPackage) error {
+	lock, release, err := lockPackageWrite(prepared.UniqueIdentifier)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	identifier := prepared.UniqueIdentifier.String()
+	current, err := p.packageBucket.Get(identifier)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(current, prepared.Package) {
+		return nil
+	}
+
+	stored, err := db.GetOne[models.PluginDeclaration](db.Equal("plugin_unique_identifier", identifier))
+	if errors.Is(err, db.ErrDatabaseNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if stored.ID != prepared.createdDeclarationID || stored.Declaration.Verified != prepared.Declaration.Verified {
+		return nil
+	}
+
+	if err := helper.InvalidatePluginPackageDeclarationCache(prepared.UniqueIdentifier); err != nil {
+		return err
+	}
+	if err := lock.Renew(helper.PLUGIN_PACKAGE_LOCK_TTL); err != nil {
+		return err
+	}
+	if err := db.Delete(&stored); err != nil {
+		return err
+	}
+	if err := lock.Renew(helper.PLUGIN_PACKAGE_LOCK_TTL); err != nil {
+		return err
+	}
+	if err := p.restorePreviousPackage(prepared); err != nil {
+		return err
+	}
+	if !prepared.packageExisted {
+		p.deletePreparedAssets(prepared)
+	}
+	return nil
+}
+
+func (p *PluginManager) restorePreviousPackage(prepared *PreparedPackage) error {
+	identifier := prepared.UniqueIdentifier.String()
+	var err error
+	if prepared.packageExisted {
+		err = p.packageBucket.Save(identifier, prepared.previousPackage)
+	} else {
+		err = p.packageBucket.Delete(identifier)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to restore stored plugin package: %w", err)
+	}
+	prepared.packageSaved = false
+	return nil
+}
+
+func (p *PluginManager) deletePreparedAssets(prepared *PreparedPackage) {
 	for _, assetID := range prepared.AssetIDs {
 		_ = p.mediaBucket.Delete(assetID)
 	}
-	if prepared.declarationCreated {
-		_ = db.DeleteByCondition(models.PluginDeclaration{
-			PluginUniqueIdentifier: prepared.UniqueIdentifier.String(),
-		})
-	}
-	if prepared.packageSaved {
-		currentPackage, err := p.packageBucket.Get(prepared.UniqueIdentifier.String())
-		if err == nil && bytes.Equal(currentPackage, prepared.Package) {
-			if _, dbErr := db.GetOne[models.PluginDeclaration](
-				db.Equal("plugin_unique_identifier", prepared.UniqueIdentifier.String()),
-			); dbErr == db.ErrDatabaseNotFound {
-				if prepared.packageExisted {
-					_ = p.packageBucket.Save(prepared.UniqueIdentifier.String(), prepared.previousPackage)
-				} else {
-					_ = p.packageBucket.Delete(prepared.UniqueIdentifier.String())
-				}
-			}
-		}
-	}
-}
-
-// isUniqueViolation returns true if err indicates a PostgreSQL unique constraint violation (SQLSTATE 23505).
-// Works across common drivers by matching canonical substrings to avoid hard dependency on driver types.
-func isUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	s := err.Error()
-	return strings.Contains(s, "SQLSTATE 23505") || strings.Contains(s, "duplicate key value violates unique constraint")
 }
 
 func (p *PluginManager) GetPackage(

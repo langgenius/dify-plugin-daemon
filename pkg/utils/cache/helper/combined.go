@@ -104,28 +104,48 @@ func (c *memCache) set(key string, declaration *plugin_entities.PluginDeclaratio
 	}
 }
 
+const PLUGIN_PACKAGE_LOCK_TTL = 2 * time.Minute
+
+func AcquirePluginPackageLock(
+	pluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
+) (*cache.OwnedLock, error) {
+	return cache.AcquireOwnedLock(
+		"plugin_package:"+pluginUniqueIdentifier.String(),
+		PLUGIN_PACKAGE_LOCK_TTL,
+		10*time.Second,
+	)
+}
+
+func pluginDeclarationCacheKey(
+	pluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
+	runtimeType plugin_entities.PluginRuntimeType,
+) string {
+	return strings.Join([]string{"declaration_cache", string(runtimeType), pluginUniqueIdentifier.String()}, ":")
+}
+
 func CombinedGetPluginDeclaration(
 	pluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
 	runtimeType plugin_entities.PluginRuntimeType,
 ) (*plugin_entities.PluginDeclaration, error) {
-	cacheKey := strings.Join(
-		[]string{
-			"declaration_cache",
-			string(runtimeType),
-			pluginUniqueIdentifier.String(),
-		},
-		":",
-	)
-
-	// Try memory cache first
-	if declaration := pluginCache.get(cacheKey); declaration != nil {
+	cacheKey := pluginDeclarationCacheKey(pluginUniqueIdentifier, runtimeType)
+	if declaration := pluginCache.get(cacheKey); declaration != nil && declaration.Verified {
 		return declaration, nil
 	}
 
-	// Try Redis cache next
+	var lock *cache.OwnedLock
+	defer func() {
+		if lock != nil {
+			_ = lock.Unlock()
+		}
+	}()
 	declaration, err := cache.AutoGetWithGetter(
 		cacheKey,
 		func() (*plugin_entities.PluginDeclaration, error) {
+			var err error
+			lock, err = AcquirePluginPackageLock(pluginUniqueIdentifier)
+			if err != nil {
+				return nil, err
+			}
 			if runtimeType == plugin_entities.PLUGIN_RUNTIME_TYPE_REMOTE {
 				// try to fetch the declaration from plugin if it's remote
 				plugin, err := db.GetOne[models.Plugin](
@@ -171,25 +191,36 @@ func CombinedGetPluginDeclaration(
 		declaration.NormalizeModelProperties()
 		// CBOR cache entries do not pass through JSON/YAML decoding hooks.
 		declaration.FillInDefaultValues()
-		// Store successful result in memory cache
-		pluginCache.set(cacheKey, declaration)
+		if declaration.Verified {
+			pluginCache.set(cacheKey, declaration)
+		}
 	}
 
 	return declaration, err
+}
+
+func InvalidatePluginPackageDeclarationCache(
+	pluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
+) error {
+	return errors.Join(
+		deletePluginDeclarationCache(pluginUniqueIdentifier, plugin_entities.PLUGIN_RUNTIME_TYPE_LOCAL),
+		deletePluginDeclarationCache(pluginUniqueIdentifier, plugin_entities.PLUGIN_RUNTIME_TYPE_SERVERLESS),
+		deletePluginDeclarationCache(pluginUniqueIdentifier, plugin_entities.PLUGIN_RUNTIME_TYPE_REMOTE),
+	)
 }
 
 func DeletePluginDeclarationCache(
 	pluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
 	runtimeType plugin_entities.PluginRuntimeType,
 ) {
-	cacheKey := strings.Join(
-		[]string{
-			"declaration_cache",
-			string(runtimeType),
-			pluginUniqueIdentifier.String(),
-		},
-		":",
-	)
+	_ = deletePluginDeclarationCache(pluginUniqueIdentifier, runtimeType)
+}
+
+func deletePluginDeclarationCache(
+	pluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
+	runtimeType plugin_entities.PluginRuntimeType,
+) error {
+	cacheKey := pluginDeclarationCacheKey(pluginUniqueIdentifier, runtimeType)
 
 	// Clear memory cache
 	pluginCache.Lock()
@@ -199,5 +230,6 @@ func DeletePluginDeclarationCache(
 	// Clear Redis cache
 	// Must use the same type parameter as AutoGetWithGetter in CombinedGetPluginDeclaration
 	// so that the generated Redis key matches.
-	cache.AutoDelete[plugin_entities.PluginDeclaration](cacheKey)
+	_, err := cache.AutoDelete[plugin_entities.PluginDeclaration](cacheKey)
+	return err
 }

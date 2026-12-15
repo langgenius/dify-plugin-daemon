@@ -179,6 +179,56 @@ func TestUploadPluginPkgPersistsValidPackageAndSupportsInstallLookup(t *testing.
 	require.Empty(t, installData.TaskID)
 }
 
+func TestUploadPluginPkgRefreshesStoredVerification(t *testing.T) {
+	env := setupUploadTestEnv(t, true)
+	packageBytes := signedPluginPackage(t, "verifiedpackageupdate")
+	identifier := packageIdentifier(t, packageBytes)
+	require.NoError(t, db.Create(&models.PluginDeclaration{
+		PluginUniqueIdentifier: identifier.String(),
+		PluginID:               identifier.PluginID(),
+	}))
+
+	runtimes := []plugin_entities.PluginRuntimeType{
+		plugin_entities.PLUGIN_RUNTIME_TYPE_LOCAL,
+		plugin_entities.PLUGIN_RUNTIME_TYPE_SERVERLESS,
+	}
+	for _, rt := range runtimes {
+		t.Cleanup(func() { helper.DeletePluginDeclarationCache(identifier, rt) })
+		declaration, err := helper.CombinedGetPluginDeclaration(identifier, rt)
+		require.NoError(t, err)
+		require.False(t, declaration.Verified)
+	}
+
+	response := UploadPluginPkg(env.config, nil, "tenant-1", testMultipartFile{bytes.NewReader(packageBytes)}, true)
+	require.Equal(t, 0, response.Code)
+
+	stored, err := env.manager.GetPackage(identifier)
+	require.NoError(t, err)
+	require.Equal(t, packageBytes, stored)
+	record, err := db.GetOne[models.PluginDeclaration](db.Equal("plugin_unique_identifier", identifier.String()))
+	require.NoError(t, err)
+	require.True(t, record.Declaration.Verified)
+	for _, rt := range runtimes {
+		declaration, err := helper.CombinedGetPluginDeclaration(identifier, rt)
+		require.NoError(t, err)
+		require.True(t, declaration.Verified)
+	}
+}
+
+func TestPersistPackageRejectsUnverifiedUpdateForVerifiedDeclaration(t *testing.T) {
+	env := setupUploadTestEnv(t, false)
+	identifier := plugin_entities.PluginUniqueIdentifier("example/verified-record:0.0.1@0123456789abcdef")
+	require.NoError(t, db.Create(&models.PluginDeclaration{
+		PluginUniqueIdentifier: identifier.String(),
+		PluginID:               identifier.PluginID(),
+		Declaration:            plugin_entities.PluginDeclaration{Verified: true},
+	}))
+
+	_, err := env.manager.PersistPackage(&plugin_manager.PreparedPackage{UniqueIdentifier: identifier})
+	require.ErrorContains(t, err, "cannot replace a verified plugin package")
+	require.Empty(t, storedFiles(t, filepath.Join(env.storageDir, "packages")))
+}
+
 func TestTenantInstallStateDoesNotReuseGlobalPluginState(t *testing.T) {
 	setupUploadTestEnv(t, false)
 	pkgBytes := unsignedPluginPackage(t, "tenantinstallstate")
