@@ -69,6 +69,68 @@ func TestBuildPluginCommandEnv(t *testing.T) {
 	}
 }
 
+func TestBuildPluginCommandEnvPluginRuntimeProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://env-proxy:8080")
+	t.Setenv("http_proxy", "http://env-lower-proxy:8080")
+	t.Setenv("https_proxy", "http://env-lower-proxy:8443")
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1,internal.example")
+	t.Setenv("no_proxy", "localhost,127.0.0.1,internal.example")
+
+	t.Run("overrides daemon and inherited proxies in both cases", func(t *testing.T) {
+		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
+			HttpProxy:               "http://daemon-proxy:3128",
+			HttpsProxy:              "http://daemon-proxy:3128",
+			NoProxy:                 "localhost,api,db",
+			PluginRuntimeHttpProxy:  "http://ssrf_proxy:3128",
+			PluginRuntimeHttpsProxy: "http://ssrf_proxy:3129",
+			PluginRuntimeNoProxy:    "api",
+		}))
+
+		for _, key := range []string{"HTTP_PROXY", "http_proxy"} {
+			require.Equal(t, "http://ssrf_proxy:3128", envByKey[key], key)
+		}
+		for _, key := range []string{"HTTPS_PROXY", "https_proxy"} {
+			require.Equal(t, "http://ssrf_proxy:3129", envByKey[key], key)
+		}
+		for _, key := range []string{"NO_PROXY", "no_proxy"} {
+			require.Equal(t, "api", envByKey[key], key)
+		}
+	})
+
+	t.Run("a single proxy covers both schemes", func(t *testing.T) {
+		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
+			HttpsProxy:             "http://daemon-proxy:3128",
+			PluginRuntimeHttpProxy: "http://ssrf_proxy:3128",
+		}))
+
+		for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
+			require.Equal(t, "http://ssrf_proxy:3128", envByKey[key], key)
+		}
+	})
+
+	t.Run("empty runtime no-proxy removes inherited bypass lists", func(t *testing.T) {
+		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
+			NoProxy:                 "localhost,api",
+			PluginRuntimeHttpsProxy: "http://ssrf_proxy:3128",
+		}))
+
+		require.Equal(t, "http://ssrf_proxy:3128", envByKey["HTTP_PROXY"])
+		require.NotContains(t, envByKey, "NO_PROXY")
+		require.NotContains(t, envByKey, "no_proxy")
+	})
+
+	t.Run("runtime no-proxy alone keeps daemon proxy behaviour", func(t *testing.T) {
+		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
+			HttpProxy:            "http://daemon-proxy:3128",
+			NoProxy:              "localhost",
+			PluginRuntimeNoProxy: "api",
+		}))
+
+		require.Equal(t, "http://daemon-proxy:3128", envByKey["HTTP_PROXY"])
+		require.Equal(t, "localhost", envByKey["NO_PROXY"])
+	})
+}
+
 func TestGetInstanceCmdDoesNotInheritDaemonEnv(t *testing.T) {
 	t.Setenv("PATH", "/test/bin")
 	t.Setenv("DB_PASSWORD", "must-not-be-inherited")

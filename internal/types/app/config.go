@@ -287,6 +287,16 @@ type Config struct {
 	HttpsProxy string `envconfig:"HTTPS_PROXY"`
 	NoProxy    string `envconfig:"NO_PROXY"`
 
+	// proxy settings applied only to local plugin runtime processes. When
+	// either proxy is set, the plugin process uses exactly these values
+	// (including PluginRuntimeNoProxy, which may be empty) instead of the
+	// daemon proxy settings above. This lets plugin traffic go through an
+	// SSRF filtering proxy while the daemon keeps direct access to internal
+	// services and dependency mirrors.
+	PluginRuntimeHttpProxy  string `envconfig:"PLUGIN_RUNTIME_HTTP_PROXY"`
+	PluginRuntimeHttpsProxy string `envconfig:"PLUGIN_RUNTIME_HTTPS_PROXY"`
+	PluginRuntimeNoProxy    string `envconfig:"PLUGIN_RUNTIME_NO_PROXY"`
+
 	// log settings
 	HealthApiLogEnabled bool   `envconfig:"HEALTH_API_LOG_ENABLED" default:"true"`
 	LogLevel            string `envconfig:"LOG_LEVEL" default:"INFO"`
