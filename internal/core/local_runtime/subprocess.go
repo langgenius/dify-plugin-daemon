@@ -54,41 +54,23 @@ var pluginCommandEnvAllowlist = []string{
 	"TIKTOKEN_CACHE_DIR",
 	"SSL_CERT_FILE",
 	"REQUESTS_CA_BUNDLE",
-	"HTTP_PROXY",
-	"HTTPS_PROXY",
-	"NO_PROXY",
-	"http_proxy",
-	"https_proxy",
-	"no_proxy",
 }
 
 // BuildPluginCommandEnv builds the environment of a plugin subprocess from an
 // explicit allowlist instead of inheriting the daemon process environment,
-// mirroring buildUVCommandEnv for the dependency installer. Proxy settings
-// from the daemon config take precedence over inherited proxy variables, and
-// the plugin runtime proxy settings take precedence over both.
+// mirroring buildUVCommandEnv for the dependency installer. Daemon proxy
+// variables are never inherited; proxy variables are set only from the
+// dedicated plugin runtime proxy settings.
 func BuildPluginCommandEnv(appConfig *app.Config) []string {
-	envByKey := make(map[string]string, len(pluginCommandEnvAllowlist)+4)
+	envByKey := make(map[string]string, len(pluginCommandEnvAllowlist)+7)
 	for _, key := range pluginCommandEnvAllowlist {
 		if value, ok := os.LookupEnv(key); ok {
 			envByKey[key] = value
 		}
 	}
 
-	if appConfig != nil {
-		if appConfig.PluginRuntimeHttpProxy != "" || appConfig.PluginRuntimeHttpsProxy != "" {
-			applyPluginRuntimeProxyEnv(envByKey, appConfig)
-		} else {
-			if appConfig.HttpProxy != "" {
-				envByKey["HTTP_PROXY"] = appConfig.HttpProxy
-			}
-			if appConfig.HttpsProxy != "" {
-				envByKey["HTTPS_PROXY"] = appConfig.HttpsProxy
-			}
-			if appConfig.NoProxy != "" {
-				envByKey["NO_PROXY"] = appConfig.NoProxy
-			}
-		}
+	if appConfig != nil && (appConfig.PluginRuntimeHttpProxy != "" || appConfig.PluginRuntimeHttpsProxy != "") {
+		applyPluginRuntimeProxyEnv(envByKey, appConfig)
 	}
 
 	envByKey["INSTALL_METHOD"] = "local"
@@ -101,12 +83,11 @@ func BuildPluginCommandEnv(appConfig *app.Config) []string {
 	return env
 }
 
-// applyPluginRuntimeProxyEnv replaces every inherited proxy variable with the
-// plugin runtime proxy settings. Both letter cases are written because
-// Python's urllib (used by requests and httpx) prefers the lowercase names
-// when both are present. If only one of the two proxies is configured, it is
-// used for both schemes so that neither plain HTTP nor HTTPS traffic can
-// bypass the proxy.
+// applyPluginRuntimeProxyEnv writes the plugin runtime proxy settings in both
+// letter cases because Python's urllib (used by requests and httpx) prefers
+// the lowercase names when both are present. If only one of the two proxies is
+// configured, it is used for both schemes so that neither plain HTTP nor HTTPS
+// traffic can bypass the proxy.
 func applyPluginRuntimeProxyEnv(envByKey map[string]string, appConfig *app.Config) {
 	httpProxy := appConfig.PluginRuntimeHttpProxy
 	httpsProxy := appConfig.PluginRuntimeHttpsProxy
@@ -123,10 +104,8 @@ func applyPluginRuntimeProxyEnv(envByKey map[string]string, appConfig *app.Confi
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy"} {
 		envByKey[key] = httpsProxy
 	}
-	for _, key := range []string{"NO_PROXY", "no_proxy"} {
-		if appConfig.PluginRuntimeNoProxy == "" {
-			delete(envByKey, key)
-		} else {
+	if appConfig.PluginRuntimeNoProxy != "" {
+		for _, key := range []string{"NO_PROXY", "no_proxy"} {
 			envByKey[key] = appConfig.PluginRuntimeNoProxy
 		}
 	}

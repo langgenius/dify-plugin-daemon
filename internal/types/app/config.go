@@ -282,17 +282,18 @@ type Config struct {
 	SentryTracesSampleRate float64 `envconfig:"SENTRY_TRACES_SAMPLE_RATE"`
 	SentrySampleRate       float64 `envconfig:"SENTRY_SAMPLE_RATE"`
 
-	// proxy settings
+	// proxy settings for the daemon itself and dependency installation (uv)
 	HttpProxy  string `envconfig:"HTTP_PROXY"`
 	HttpsProxy string `envconfig:"HTTPS_PROXY"`
 	NoProxy    string `envconfig:"NO_PROXY"`
 
-	// proxy settings applied only to local plugin runtime processes. When
-	// either proxy is set, the plugin process uses exactly these values
-	// (including PluginRuntimeNoProxy, which may be empty) instead of the
-	// daemon proxy settings above. This lets plugin traffic go through an
-	// SSRF filtering proxy while the daemon keeps direct access to internal
-	// services and dependency mirrors.
+	// proxy settings applied only to local plugin runtime processes, isolated
+	// from the daemon proxy settings above. Plugin subprocesses never inherit
+	// HTTP_PROXY/HTTPS_PROXY/NO_PROXY from the daemon config or environment;
+	// they receive proxy variables only when PluginRuntimeHttpProxy or
+	// PluginRuntimeHttpsProxy is set. This lets plugin traffic go through an
+	// SSRF filtering proxy while the daemon keeps its own proxy (or direct
+	// access) for internal services and dependency mirrors.
 	PluginRuntimeHttpProxy  string `envconfig:"PLUGIN_RUNTIME_HTTP_PROXY"`
 	PluginRuntimeHttpsProxy string `envconfig:"PLUGIN_RUNTIME_HTTPS_PROXY"`
 	PluginRuntimeNoProxy    string `envconfig:"PLUGIN_RUNTIME_NO_PROXY"`

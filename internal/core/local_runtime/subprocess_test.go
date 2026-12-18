@@ -28,6 +28,11 @@ func TestBuildPluginCommandEnv(t *testing.T) {
 	t.Setenv("HOME", "/test/home")
 	t.Setenv("LANG", "en_US.UTF-8")
 	t.Setenv("HTTP_PROXY", "http://env-proxy:8080")
+	t.Setenv("http_proxy", "http://env-lower-proxy:8080")
+	t.Setenv("HTTPS_PROXY", "http://env-proxy:8443")
+	t.Setenv("https_proxy", "http://env-lower-proxy:8443")
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1")
+	t.Setenv("no_proxy", "localhost,127.0.0.1")
 	t.Setenv("DB_PASSWORD", "must-not-be-inherited")
 	t.Setenv("SERVER_KEY", "must-not-be-inherited")
 	t.Setenv("DIFY_INNER_API_KEY", "must-not-be-inherited")
@@ -38,6 +43,7 @@ func TestBuildPluginCommandEnv(t *testing.T) {
 	t.Setenv("UNRELATED_SECRET", "must-not-be-inherited")
 
 	env := BuildPluginCommandEnv(&app.Config{
+		HttpProxy:  "http://config-proxy:8080",
 		HttpsProxy: "https://config-proxy:8443",
 		NoProxy:    "localhost,127.0.0.1",
 	})
@@ -47,15 +53,16 @@ func TestBuildPluginCommandEnv(t *testing.T) {
 	require.Equal(t, "/test/bin", envByKey["PATH"])
 	require.Equal(t, "/test/home", envByKey["HOME"])
 	require.Equal(t, "en_US.UTF-8", envByKey["LANG"])
-	require.Equal(t, "http://env-proxy:8080", envByKey["HTTP_PROXY"])
 	require.Equal(t, "local", envByKey["INSTALL_METHOD"])
 
-	// proxy settings from the daemon config take precedence
-	require.Equal(t, "https://config-proxy:8443", envByKey["HTTPS_PROXY"])
-	require.Equal(t, "localhost,127.0.0.1", envByKey["NO_PROXY"])
-
-	// daemon secrets never reach the plugin process
+	// daemon proxies and secrets never reach the plugin process
 	for _, key := range []string{
+		"HTTP_PROXY",
+		"http_proxy",
+		"HTTPS_PROXY",
+		"https_proxy",
+		"NO_PROXY",
+		"no_proxy",
 		"DB_PASSWORD",
 		"SERVER_KEY",
 		"DIFY_INNER_API_KEY",
@@ -72,11 +79,12 @@ func TestBuildPluginCommandEnv(t *testing.T) {
 func TestBuildPluginCommandEnvPluginRuntimeProxy(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://env-proxy:8080")
 	t.Setenv("http_proxy", "http://env-lower-proxy:8080")
+	t.Setenv("HTTPS_PROXY", "http://env-proxy:8443")
 	t.Setenv("https_proxy", "http://env-lower-proxy:8443")
 	t.Setenv("NO_PROXY", "localhost,127.0.0.1,internal.example")
 	t.Setenv("no_proxy", "localhost,127.0.0.1,internal.example")
 
-	t.Run("overrides daemon and inherited proxies in both cases", func(t *testing.T) {
+	t.Run("sets runtime proxies in both cases and ignores daemon proxies", func(t *testing.T) {
 		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
 			HttpProxy:               "http://daemon-proxy:3128",
 			HttpsProxy:              "http://daemon-proxy:3128",
@@ -108,7 +116,7 @@ func TestBuildPluginCommandEnvPluginRuntimeProxy(t *testing.T) {
 		}
 	})
 
-	t.Run("empty runtime no-proxy removes inherited bypass lists", func(t *testing.T) {
+	t.Run("empty runtime no-proxy leaves bypass list unset", func(t *testing.T) {
 		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
 			NoProxy:                 "localhost,api",
 			PluginRuntimeHttpsProxy: "http://ssrf_proxy:3128",
@@ -119,15 +127,17 @@ func TestBuildPluginCommandEnvPluginRuntimeProxy(t *testing.T) {
 		require.NotContains(t, envByKey, "no_proxy")
 	})
 
-	t.Run("runtime no-proxy alone keeps daemon proxy behaviour", func(t *testing.T) {
+	t.Run("unset runtime proxies leave plugin without proxy even when daemon proxies are set", func(t *testing.T) {
 		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
 			HttpProxy:            "http://daemon-proxy:3128",
+			HttpsProxy:           "http://daemon-proxy:3128",
 			NoProxy:              "localhost",
 			PluginRuntimeNoProxy: "api",
 		}))
 
-		require.Equal(t, "http://daemon-proxy:3128", envByKey["HTTP_PROXY"])
-		require.Equal(t, "localhost", envByKey["NO_PROXY"])
+		for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+			require.NotContains(t, envByKey, key, key)
+		}
 	})
 }
 
