@@ -2,8 +2,9 @@ package server
 
 import (
 	"context"
-	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-contrib/gzip"
@@ -88,7 +89,7 @@ func (app *App) server(config *app.Config) func() {
 	app.invokeGroup(invokeGroup, config)
 
 	srv := &http.Server{
-		Addr:    fmt.Sprintf("%s:%d", config.ServerHost, config.ServerPort),
+		Addr:    net.JoinHostPort(config.ServerHost, strconv.Itoa(int(config.ServerPort))),
 		Handler: engine,
 	}
 
