@@ -54,20 +54,16 @@ var pluginCommandEnvAllowlist = []string{
 	"TIKTOKEN_CACHE_DIR",
 	"SSL_CERT_FILE",
 	"REQUESTS_CA_BUNDLE",
-	"HTTP_PROXY",
-	"HTTPS_PROXY",
-	"NO_PROXY",
-	"http_proxy",
-	"https_proxy",
-	"no_proxy",
 }
 
 // BuildPluginCommandEnv builds the environment of a plugin subprocess from an
 // explicit allowlist instead of inheriting the daemon process environment,
-// mirroring buildUVCommandEnv for the dependency installer. Proxy settings
-// from the daemon config take precedence over inherited proxy variables.
+// mirroring buildUVCommandEnv for the dependency installer. Daemon proxy
+// variables are never inherited; proxy variables are set only from the
+// dedicated plugin runtime proxy settings (written in both letter cases
+// because Python's urllib prefers lowercase names).
 func BuildPluginCommandEnv(appConfig *app.Config) []string {
-	envByKey := make(map[string]string, len(pluginCommandEnvAllowlist)+4)
+	envByKey := make(map[string]string, len(pluginCommandEnvAllowlist)+7)
 	for _, key := range pluginCommandEnvAllowlist {
 		if value, ok := os.LookupEnv(key); ok {
 			envByKey[key] = value
@@ -75,14 +71,17 @@ func BuildPluginCommandEnv(appConfig *app.Config) []string {
 	}
 
 	if appConfig != nil {
-		if appConfig.HttpProxy != "" {
-			envByKey["HTTP_PROXY"] = appConfig.HttpProxy
+		if appConfig.PluginRuntimeHttpProxy != "" {
+			envByKey["HTTP_PROXY"] = appConfig.PluginRuntimeHttpProxy
+			envByKey["http_proxy"] = appConfig.PluginRuntimeHttpProxy
 		}
-		if appConfig.HttpsProxy != "" {
-			envByKey["HTTPS_PROXY"] = appConfig.HttpsProxy
+		if appConfig.PluginRuntimeHttpsProxy != "" {
+			envByKey["HTTPS_PROXY"] = appConfig.PluginRuntimeHttpsProxy
+			envByKey["https_proxy"] = appConfig.PluginRuntimeHttpsProxy
 		}
-		if appConfig.NoProxy != "" {
-			envByKey["NO_PROXY"] = appConfig.NoProxy
+		if appConfig.PluginRuntimeNoProxy != "" {
+			envByKey["NO_PROXY"] = appConfig.PluginRuntimeNoProxy
+			envByKey["no_proxy"] = appConfig.PluginRuntimeNoProxy
 		}
 	}
 
