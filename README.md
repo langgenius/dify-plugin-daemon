@@ -137,6 +137,14 @@ For developers working on this codebase, see our comprehensive development docum
 
 ## Recommend env config
 
+Local plugin processes do not inherit the daemon's `HTTP_PROXY`, `HTTPS_PROXY`, or `NO_PROXY` settings. Those settings apply to the daemon and `uv` dependency installation. If your deployment relied on them for plugin traffic, set the corresponding local runtime variables in `.env`:
+
+- `PLUGIN_RUNTIME_HTTP_PROXY` sets `HTTP_PROXY` and `http_proxy`.
+- `PLUGIN_RUNTIME_HTTPS_PROXY` sets `HTTPS_PROXY` and `https_proxy`.
+- `PLUGIN_RUNTIME_NO_PROXY` sets `NO_PROXY` and `no_proxy`.
+
+Each setting is independent. Leaving one unset or empty leaves the corresponding variables unset in the plugin process, with no fallback to the daemon settings.
+
 ```shell
 PYTHON_COMPILE_ALL_EXTRA_ARGS="-x \.venv"
 ```
