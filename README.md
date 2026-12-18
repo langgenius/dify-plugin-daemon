@@ -88,6 +88,16 @@ uses docker volume to share the directory with the host machine, it's better for
 
 For now, Daemon community edition does not support smoothly scale out with the number of replicas, If you are interested in this feature, please contact us. we have a more production-ready version for enterprise users.
 
+### Local plugin runtime proxy
+
+`HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` configure the daemon and `uv` dependency installation. Local plugin subprocesses do not inherit these settings. Configure their outbound proxy separately in the daemon's environment:
+
+- `PLUGIN_RUNTIME_HTTP_PROXY` sets `HTTP_PROXY` and `http_proxy` in the plugin subprocess.
+- `PLUGIN_RUNTIME_HTTPS_PROXY` sets `HTTPS_PROXY` and `https_proxy` in the plugin subprocess.
+- `PLUGIN_RUNTIME_NO_PROXY` sets `NO_PROXY` and `no_proxy` in the plugin subprocess.
+
+Each setting applies independently. If a runtime setting is empty or unset, the corresponding proxy variables are not passed to the subprocess. If your deployment relied on the daemon's proxy settings for plugin traffic, set the corresponding `PLUGIN_RUNTIME_*` variables explicitly. Keep the daemon settings if the daemon or `uv` still needs them.
+
 ### Redis namespacing
 
 Enterprise deployments often share Redis across multiple systems or subsystems. The
@@ -136,14 +146,6 @@ For developers working on this codebase, see our comprehensive development docum
 
 
 ## Recommend env config
-
-Local plugin processes do not inherit the daemon's `HTTP_PROXY`, `HTTPS_PROXY`, or `NO_PROXY` settings. Those settings apply to the daemon and `uv` dependency installation. If your deployment relied on them for plugin traffic, set the corresponding local runtime variables in `.env`:
-
-- `PLUGIN_RUNTIME_HTTP_PROXY` sets `HTTP_PROXY` and `http_proxy`.
-- `PLUGIN_RUNTIME_HTTPS_PROXY` sets `HTTPS_PROXY` and `https_proxy`.
-- `PLUGIN_RUNTIME_NO_PROXY` sets `NO_PROXY` and `no_proxy`.
-
-Each setting is independent. Leaving one unset or empty leaves the corresponding variables unset in the plugin process, with no fallback to the daemon settings.
 
 ```shell
 PYTHON_COMPILE_ALL_EXTRA_ARGS="-x \.venv"
