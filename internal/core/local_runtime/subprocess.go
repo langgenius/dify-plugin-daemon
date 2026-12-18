@@ -60,7 +60,8 @@ var pluginCommandEnvAllowlist = []string{
 // explicit allowlist instead of inheriting the daemon process environment,
 // mirroring buildUVCommandEnv for the dependency installer. Daemon proxy
 // variables are never inherited; proxy variables are set only from the
-// dedicated plugin runtime proxy settings.
+// dedicated plugin runtime proxy settings (written in both letter cases
+// because Python's urllib prefers lowercase names).
 func BuildPluginCommandEnv(appConfig *app.Config) []string {
 	envByKey := make(map[string]string, len(pluginCommandEnvAllowlist)+7)
 	for _, key := range pluginCommandEnvAllowlist {
@@ -69,8 +70,19 @@ func BuildPluginCommandEnv(appConfig *app.Config) []string {
 		}
 	}
 
-	if appConfig != nil && (appConfig.PluginRuntimeHttpProxy != "" || appConfig.PluginRuntimeHttpsProxy != "") {
-		applyPluginRuntimeProxyEnv(envByKey, appConfig)
+	if appConfig != nil {
+		if appConfig.PluginRuntimeHttpProxy != "" {
+			envByKey["HTTP_PROXY"] = appConfig.PluginRuntimeHttpProxy
+			envByKey["http_proxy"] = appConfig.PluginRuntimeHttpProxy
+		}
+		if appConfig.PluginRuntimeHttpsProxy != "" {
+			envByKey["HTTPS_PROXY"] = appConfig.PluginRuntimeHttpsProxy
+			envByKey["https_proxy"] = appConfig.PluginRuntimeHttpsProxy
+		}
+		if appConfig.PluginRuntimeNoProxy != "" {
+			envByKey["NO_PROXY"] = appConfig.PluginRuntimeNoProxy
+			envByKey["no_proxy"] = appConfig.PluginRuntimeNoProxy
+		}
 	}
 
 	envByKey["INSTALL_METHOD"] = "local"
@@ -81,34 +93,6 @@ func BuildPluginCommandEnv(appConfig *app.Config) []string {
 	}
 	slices.Sort(env)
 	return env
-}
-
-// applyPluginRuntimeProxyEnv writes the plugin runtime proxy settings in both
-// letter cases because Python's urllib (used by requests and httpx) prefers
-// the lowercase names when both are present. If only one of the two proxies is
-// configured, it is used for both schemes so that neither plain HTTP nor HTTPS
-// traffic can bypass the proxy.
-func applyPluginRuntimeProxyEnv(envByKey map[string]string, appConfig *app.Config) {
-	httpProxy := appConfig.PluginRuntimeHttpProxy
-	httpsProxy := appConfig.PluginRuntimeHttpsProxy
-	if httpProxy == "" {
-		httpProxy = httpsProxy
-	}
-	if httpsProxy == "" {
-		httpsProxy = httpProxy
-	}
-
-	for _, key := range []string{"HTTP_PROXY", "http_proxy"} {
-		envByKey[key] = httpProxy
-	}
-	for _, key := range []string{"HTTPS_PROXY", "https_proxy"} {
-		envByKey[key] = httpsProxy
-	}
-	if appConfig.PluginRuntimeNoProxy != "" {
-		for _, key := range []string{"NO_PROXY", "no_proxy"} {
-			envByKey[key] = appConfig.PluginRuntimeNoProxy
-		}
-	}
 }
 
 // getInstanceStdio gets the stdin, stdout, and stderr pipes for the plugin instance

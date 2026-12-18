@@ -290,10 +290,8 @@ type Config struct {
 	// proxy settings applied only to local plugin runtime processes, isolated
 	// from the daemon proxy settings above. Plugin subprocesses never inherit
 	// HTTP_PROXY/HTTPS_PROXY/NO_PROXY from the daemon config or environment;
-	// they receive proxy variables only when PluginRuntimeHttpProxy or
-	// PluginRuntimeHttpsProxy is set. This lets plugin traffic go through an
-	// SSRF filtering proxy while the daemon keeps its own proxy (or direct
-	// access) for internal services and dependency mirrors.
+	// each non-empty field below is passed to plugin processes as the
+	// corresponding proxy environment variable (in both upper and lower case).
 	PluginRuntimeHttpProxy  string `envconfig:"PLUGIN_RUNTIME_HTTP_PROXY"`
 	PluginRuntimeHttpsProxy string `envconfig:"PLUGIN_RUNTIME_HTTPS_PROXY"`
 	PluginRuntimeNoProxy    string `envconfig:"PLUGIN_RUNTIME_NO_PROXY"`

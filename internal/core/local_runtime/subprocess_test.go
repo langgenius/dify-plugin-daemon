@@ -105,34 +105,38 @@ func TestBuildPluginCommandEnvPluginRuntimeProxy(t *testing.T) {
 		}
 	})
 
-	t.Run("a single proxy covers both schemes", func(t *testing.T) {
+	t.Run("sets only configured scheme without cross-scheme fallback", func(t *testing.T) {
 		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
 			HttpsProxy:             "http://daemon-proxy:3128",
 			PluginRuntimeHttpProxy: "http://ssrf_proxy:3128",
 		}))
 
-		for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
+		for _, key := range []string{"HTTP_PROXY", "http_proxy"} {
 			require.Equal(t, "http://ssrf_proxy:3128", envByKey[key], key)
+		}
+		for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+			require.NotContains(t, envByKey, key, key)
 		}
 	})
 
 	t.Run("empty runtime no-proxy leaves bypass list unset", func(t *testing.T) {
 		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
 			NoProxy:                 "localhost,api",
+			PluginRuntimeHttpProxy:  "http://ssrf_proxy:3128",
 			PluginRuntimeHttpsProxy: "http://ssrf_proxy:3128",
 		}))
 
 		require.Equal(t, "http://ssrf_proxy:3128", envByKey["HTTP_PROXY"])
+		require.Equal(t, "http://ssrf_proxy:3128", envByKey["HTTPS_PROXY"])
 		require.NotContains(t, envByKey, "NO_PROXY")
 		require.NotContains(t, envByKey, "no_proxy")
 	})
 
 	t.Run("unset runtime proxies leave plugin without proxy even when daemon proxies are set", func(t *testing.T) {
 		envByKey := pluginEnvSliceToMap(t, BuildPluginCommandEnv(&app.Config{
-			HttpProxy:            "http://daemon-proxy:3128",
-			HttpsProxy:           "http://daemon-proxy:3128",
-			NoProxy:              "localhost",
-			PluginRuntimeNoProxy: "api",
+			HttpProxy:  "http://daemon-proxy:3128",
+			HttpsProxy: "http://daemon-proxy:3128",
+			NoProxy:    "localhost",
 		}))
 
 		for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
