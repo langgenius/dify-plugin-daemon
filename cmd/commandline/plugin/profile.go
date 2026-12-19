@@ -56,6 +56,7 @@ func newProfile() profile {
 			{code: "zh_Hans", name: "简体中文 (Simplified Chinese)", selected: false, required: false},
 			{code: "ja_JP", name: "日本語 (Japanese)", selected: false, required: false},
 			{code: "pt_BR", name: "Português (Portuguese - Brazil)", selected: false, required: false},
+			{code: "fr_FR", name: "Français (French)", selected: false, required: false},
 		},
 		languageSection: false,
 	}
