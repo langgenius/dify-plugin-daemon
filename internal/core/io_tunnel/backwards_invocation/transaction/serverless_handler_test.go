@@ -2,19 +2,101 @@ package transaction
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/backwards_invocation"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/parser"
+	"github.com/stretchr/testify/require"
 )
+
+func TestServerlessTransactionHeartbeatStops(t *testing.T) {
+	for _, exit := range []string{"completed", "timeout", "canceled"} {
+		t.Run(exit, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				recorder := httptest.NewRecorder()
+				w := &serverlessTransactionWriteCloser{
+					done: make(chan bool), writer: recorder.Write, flush: recorder.Flush,
+				}
+				h := NewServerlessTransactionHandler(40 * time.Second)
+				returned := make(chan struct{})
+				go func() {
+					defer close(returned)
+					h.wait(ctx, w, 25*time.Second)
+				}()
+				time.Sleep(26 * time.Second)
+				synctest.Wait()
+				require.Equal(t, "\n\n", recorder.Body.String())
+				require.True(t, recorder.Flushed)
+				switch exit {
+				case "completed":
+					require.NoError(t, w.Close())
+				case "canceled":
+					cancel()
+				case "timeout":
+					time.Sleep(15 * time.Second)
+				}
+				synctest.Wait()
+				select {
+				case <-returned:
+				default:
+					t.Fatal("transaction still active")
+				}
+				require.ErrorIs(t, w.WriteAndFlush([]byte("late")), io.ErrClosedPipe)
+				w.Flush()
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				require.Equal(t, "\n\n", recorder.Body.String())
+			})
+		})
+	}
+}
+
+func TestServerlessTransactionWaitsForActiveWriter(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started, release := make(chan struct{}), make(chan struct{})
+	w := &serverlessTransactionWriteCloser{
+		done: make(chan bool), flush: func() {},
+		writer: func(b []byte) (int, error) {
+			close(started)
+			<-release
+			return len(b), nil
+		},
+	}
+	go w.WriteAndFlush([]byte("response"))
+	<-started
+	cancel()
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		NewServerlessTransactionHandler(time.Minute).wait(ctx, w, 25*time.Second)
+	}()
+	select {
+	case <-returned:
+		close(release)
+		t.Fatal("returned during an in-flight write")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not exit after write completed")
+	}
+	_, err := w.Write(nil)
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+}
 
 func TestHandle_SessionNotFound_WritesErrorResponse(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -119,7 +201,7 @@ func TestServerlessTransactionWriteCloser_WriteRecoversFromPanic(t *testing.T) {
 	if got := err.Error(); got != "serverless transaction write panic: boom" {
 		t.Fatalf("unexpected error: %q", got)
 	}
-	if atomic.LoadInt32(&w.closed) == 0 {
+	if !w.closed {
 		t.Fatal("expected writer to be closed after panic")
 	}
 }
@@ -135,7 +217,7 @@ func TestServerlessTransactionWriteCloser_FlushRecoversFromPanic(t *testing.T) {
 
 	w.Flush()
 
-	if atomic.LoadInt32(&w.closed) == 0 {
+	if !w.closed {
 		t.Fatal("expected writer to be closed after flush panic")
 	}
 }

@@ -110,6 +110,17 @@ daemon supports a global Redis prefix via `REDIS_KEY_PREFIX`.
 - Changing the prefix changes the active namespace; existing cache and coordination
   data under the old prefix is not migrated automatically
 
+### Endpoint disconnect policy
+
+When an HTTP client disconnects, `cancel` stops the endpoint session and `continue` lets it run within the existing execution deadline.
+
+The daemon applies the first matching rule:
+
+1. `ENDPOINT_DISCONNECT_POLICY_OVERRIDES`: an optional JSON array of rules matching the plugin, HTTP method, and exact path relative to the endpoint hook. Each rule specifies either `plugin_id` or `plugin_unique_identifier`, plus `method`, `path`, and `policy` (`continue` or `cancel`). A matching `plugin_unique_identifier` rule takes precedence over a `plugin_id` rule. For example: `[{"plugin_id":"author/plugin","method":"GET","path":"/sse","policy":"cancel"}]`.
+2. The optional `on_client_disconnect` field (`continue` or `cancel`) on a uniquely matching static route in the plugin's endpoint declaration. If a dynamic route could also match, the daemon skips this rule.
+3. `ENDPOINT_CANCEL_GET_SSE_ON_DISCONNECT` (default: `true`): cancel a `GET` request with no non-empty `Last-Event-ID` header when the endpoint responds with HTTP `200` and `Content-Type: text/event-stream`. Set it to `false` to disable this rule without affecting explicit overrides or declarations.
+4. Otherwise, continue the session. This includes `POST` webhooks and `POST` SSE requests unless an explicit rule applies.
+
 ## HTTP Error Responses (unreleased)
 
 Responses produced by `InternalServerError` now use the fixed message `Internal Server Error` across invocation, management, and cluster forwarding APIs.
@@ -120,7 +131,7 @@ Endpoint stream failures return a generic HTTP 500 before response headers are s
 After headers are sent, the daemon interrupts the response without appending an error message, including through other daemon nodes.
 Clients must handle response-body read errors and discard incomplete results.
 Explicit HTTP responses returned by plugins retain their status, headers, and body.
-Webhook plugins can still finish backwards invocations after the HTTP client disconnects, within the existing execution deadline.
+Webhook plugins can still finish backwards invocations after the HTTP client disconnects, within the existing execution deadline, unless the [endpoint disconnect policy](#endpoint-disconnect-policy) specifies cancellation.
 
 Deploy this fix to every daemon node, then rebuild and deploy plugins with the [SDK HTTP error fix](https://github.com/langgenius/dify-plugin-sdks/issues/398) in SDK 0.11.0 (unreleased).
 Both updates are required: older SDKs can include exception details in otherwise ordinary plugin responses.

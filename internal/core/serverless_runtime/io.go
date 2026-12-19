@@ -127,6 +127,7 @@ func logServerlessResponseFailure(
 		"payload_size_bytes", payloadSize,
 		"status_code", response.StatusCode,
 		"lambda_request_id", details.RequestID,
+		"aws_request_id", details.RequestID,
 		"lambda_error_type", details.ErrorType,
 		"content_type", response.Header.Get("Content-Type"),
 		"content_length", response.ContentLength,
@@ -140,12 +141,14 @@ func logServerlessResponseFailure(
 
 func logServerlessPluginEvent(
 	sessionID string,
+	awsRequestID string,
 	action access_types.PluginAccessAction,
 	lambdaName string,
 	event plugin_entities.PluginLogEvent,
 ) {
 	args := []any{
 		"session_id", sessionID,
+		"aws_request_id", awsRequestID,
 		"action", action,
 		"lambda_name", lambdaName,
 		"plugin_log_level", event.Level,
@@ -272,6 +275,7 @@ func (r *ServerlessPluginRuntime) invokeServerlessWithRetry(
 				"payload_size_bytes", len(data),
 				"status_code", response.StatusCode,
 				"lambda_request_id", response.Header.Get("x-amzn-RequestId"),
+				"aws_request_id", response.Header.Get("x-amzn-RequestId"),
 				"lambda_error_type", response.Header.Get("x-amzn-ErrorType"),
 				"content_type", response.Header.Get("Content-Type"),
 				"content_length", response.ContentLength,
@@ -345,18 +349,32 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		defer cancel()
 
 		sendEnd := true
+		var awsRequestID string
+		var failed bool
 		var endData json.RawMessage
 		sendError := func(errorResponse plugin_entities.ErrorResponse) {
 			if !sendEnd {
 				return
 			}
 			sendEnd = false
+			failed = true
 			l.Send(plugin_entities.SessionMessage{
 				Type: plugin_entities.SESSION_MESSAGE_TYPE_ERROR,
 				Data: parser.MarshalJsonBytes(errorResponse),
 			})
 		}
 		defer func() {
+			outcome := "completed"
+			switch {
+			case failed:
+				outcome = "error"
+			case requestCtx.Err() == context.DeadlineExceeded:
+				outcome = "timeout"
+			case requestCtx.Err() == context.Canceled:
+				outcome = "canceled"
+			}
+			log.InfoContext(ctx, "serverless runtime invocation finished",
+				"session_id", sessionId, "aws_request_id", awsRequestID, "action", action, "outcome", outcome)
 			deleteListener()
 			if sendEnd {
 				l.Send(plugin_entities.SessionMessage{
@@ -416,6 +434,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		}
 
 		defer response.Body.Close()
+		awsRequestID = response.Header.Get("x-amzn-RequestId")
 		logFailure := func(message string, responseBody []byte, responseBodyErr error) {
 			logServerlessResponseFailure(
 				message,
@@ -496,6 +515,9 @@ func (r *ServerlessPluginRuntime) WriteContext(
 						return
 					}
 					hasSessionEvent = true
+					if sessionMessage.Type == plugin_entities.SESSION_MESSAGE_TYPE_ERROR {
+						failed = true
+					}
 					if sessionMessage.Type == plugin_entities.SESSION_MESSAGE_TYPE_END {
 						receivedEnd = true
 						endData = sessionMessage.Data
@@ -516,7 +538,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 					})
 				},
 				func(logEvent plugin_entities.PluginLogEvent) {
-					logServerlessPluginEvent(sessionId, action, r.LambdaName, logEvent)
+					logServerlessPluginEvent(sessionId, awsRequestID, action, r.LambdaName, logEvent)
 				},
 			)
 			if receivedEnd {

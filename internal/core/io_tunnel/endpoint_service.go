@@ -18,6 +18,16 @@ func InvokeEndpoint(
 ) (
 	int, *http.Header, *stream.Stream[[]byte], error,
 ) {
+	return InvokeEndpointWithHeaderCallback(session, request, nil)
+}
+
+// InvokeEndpointWithHeaderCallback reports snapshots of the business response
+// headers synchronously as they arrive, even if the first body chunk never arrives.
+func InvokeEndpointWithHeaderCallback(
+	session *session_manager.Session,
+	request *requests.RequestInvokeEndpoint,
+	onHeaders func(int, http.Header),
+) (int, *http.Header, *stream.Stream[[]byte], error) {
 	resp, err := GenericInvokePlugin[requests.RequestInvokeEndpoint, endpoint_entities.EndpointResponseChunk](
 		session,
 		request,
@@ -53,6 +63,14 @@ func InvokeEndpoint(
 			}
 		}
 
+		if onHeaders != nil && statusCode != http.StatusContinue && len(*headers) > 0 && (result.Status != nil || result.Headers != nil) {
+			onHeaders(statusCode, headers.Clone())
+		}
+		if err := session.RequestContext().Err(); err != nil {
+			response.Close()
+			return http.StatusInternalServerError, nil, nil, err
+		}
+
 		if result.Result != nil {
 			dehexed, err := hex.DecodeString(*result.Result)
 			if err != nil {
@@ -68,17 +86,24 @@ func InvokeEndpoint(
 			}, func() {
 				defer response.Close()
 				for resp.Next() {
+					if response.IsClosed() {
+						return
+					}
 					chunk, err := resp.Read()
 					if err != nil {
 						response.WriteError(err)
 						return
 					}
 
+					if chunk.Result == nil {
+						continue
+					}
 					dehexed, err := hex.DecodeString(*chunk.Result)
 					if err != nil {
+						response.WriteError(err)
 						return
 					}
-					response.Write(dehexed)
+					response.WriteBlocking(dehexed)
 				}
 			})
 			return statusCode, headers, response, nil

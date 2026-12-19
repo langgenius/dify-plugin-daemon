@@ -2,6 +2,7 @@ package plugin_entities
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/langgenius/dify-plugin-daemon/pkg/validators"
@@ -37,10 +38,30 @@ func init() {
 	validators.GlobalEntitiesValidator.RegisterValidation("is_available_endpoint_method", isAvailableMethod)
 }
 
+type EndpointDisconnectPolicy string
+
+const (
+	EndpointDisconnectPolicyContinue EndpointDisconnectPolicy = "continue"
+	EndpointDisconnectPolicyCancel   EndpointDisconnectPolicy = "cancel"
+)
+
+// Standalone endpoint YAML files are decoded before manifest validation.
+func (p *EndpointDisconnectPolicy) UnmarshalText(text []byte) error {
+	switch policy := EndpointDisconnectPolicy(text); policy {
+	case "", EndpointDisconnectPolicyContinue, EndpointDisconnectPolicyCancel:
+		*p = policy
+		return nil
+	default:
+		return fmt.Errorf("invalid on_client_disconnect %q: expected continue or cancel", text)
+	}
+}
+
 type EndpointDeclaration struct {
 	Path   string         `json:"path" yaml:"path" validate:"required"`
 	Method EndpointMethod `json:"method" yaml:"method" validate:"required,is_available_endpoint_method"`
 	Hidden bool           `json:"hidden" yaml:"hidden" validate:"omitempty"`
+	// Empty leaves the decision to the daemon. Explicit continue opts out of SSE cancellation.
+	OnClientDisconnect EndpointDisconnectPolicy `json:"on_client_disconnect,omitempty" yaml:"on_client_disconnect,omitempty" validate:"omitempty,oneof=continue cancel"`
 }
 
 type EndpointProviderDeclaration struct {
@@ -61,7 +82,7 @@ func (e *EndpointProviderDeclaration) UnmarshalYAML(node *yaml.Node) error {
 		return err
 	}
 
-	e.Settings = temp.Settings
+	*e = EndpointProviderDeclaration(temp.alias)
 
 	if temp.Endpoints.Kind == yaml.SequenceNode {
 		for _, node := range temp.Endpoints.Content {
@@ -70,7 +91,7 @@ func (e *EndpointProviderDeclaration) UnmarshalYAML(node *yaml.Node) error {
 			} else {
 				var declaration EndpointDeclaration
 				if err := node.Decode(&declaration); err != nil {
-					return nil
+					return err
 				}
 				e.Endpoints = append(e.Endpoints, declaration)
 			}
@@ -104,12 +125,16 @@ func (e *EndpointProviderDeclaration) UnmarshalJSON(data []byte) error {
 	}
 
 	for _, raw_endpoint := range raw_endpoints {
+		var file string
+		if err := json.Unmarshal(raw_endpoint, &file); err == nil {
+			e.EndpointFiles = append(e.EndpointFiles, file)
+			continue
+		}
 		var declaration EndpointDeclaration
 		if err := json.Unmarshal(raw_endpoint, &declaration); err != nil {
-			e.EndpointFiles = append(e.EndpointFiles, string(raw_endpoint))
-		} else {
-			e.Endpoints = append(e.Endpoints, declaration)
+			return err
 		}
+		e.Endpoints = append(e.Endpoints, declaration)
 	}
 
 	return nil
