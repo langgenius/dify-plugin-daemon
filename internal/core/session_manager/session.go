@@ -203,7 +203,14 @@ func DeleteSession(payload DeleteSessionPayload) {
 
 	if !payload.IgnoreCache {
 		cacheKey := sessionKey(payload.ID)
-		if _, err := cache.Del(cacheKey); err != nil {
+		_, err := cache.Del(cacheKey)
+		if err != nil && !errors.Is(err, cache.ErrDBNotInit) {
+			// A stale key would allow backwards invocations on other nodes
+			// until the session TTL expires. Retry the idempotent DEL once.
+			time.Sleep(20 * time.Millisecond)
+			_, err = cache.Del(cacheKey)
+		}
+		if err != nil {
 			if session != nil {
 				log.WarnContext(
 					session.RequestContext(),

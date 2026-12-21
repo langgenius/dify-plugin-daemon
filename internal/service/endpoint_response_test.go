@@ -36,7 +36,7 @@ func endpointResponseServer(
 		defer close(done)
 		sessionCtx, cancel := endpointSessionRequestContext(ctx.Request.Context(), timeout)
 		defer cancel()
-		writeEndpointResponse(ctx, sessionCtx, status, headers, response)
+		writeEndpointResponse(ctx, sessionCtx, status, headers, response, nil)
 	})
 	server := httptest.NewUnstartedServer(router)
 	server.EnableHTTP2 = http2
@@ -169,7 +169,7 @@ func TestEndpointResponseKeepsSessionAfterDisconnect(t *testing.T) {
 				defer cancel()
 				httpContexts <- ctx.Request.Context()
 				sessionContexts <- sessionCtx
-				writeEndpointResponse(ctx, sessionCtx, http.StatusOK, nil, response)
+				writeEndpointResponse(ctx, sessionCtx, http.StatusOK, nil, response, nil)
 			})
 			server := httptest.NewServer(router)
 			defer server.Close()
@@ -217,7 +217,7 @@ func TestEndpointResponseDeadlineStopsBlockedWrite(t *testing.T) {
 		defer close(done)
 		sessionCtx, cancel := endpointSessionRequestContext(ctx.Request.Context(), 200*time.Millisecond)
 		defer cancel()
-		writeEndpointResponse(ctx, sessionCtx, http.StatusOK, nil, response)
+		writeEndpointResponse(ctx, sessionCtx, http.StatusOK, nil, response, nil)
 	})
 	server := httptest.NewServer(router)
 	defer server.Close()

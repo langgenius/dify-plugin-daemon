@@ -1,10 +1,50 @@
 package plugin_entities
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/parser"
+	"github.com/langgenius/dify-plugin-daemon/pkg/validators"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
+
+func TestEndpointDisconnectPolicy(t *testing.T) {
+	for _, policy := range []EndpointDisconnectPolicy{"", EndpointDisconnectPolicyContinue, EndpointDisconnectPolicyCancel} {
+		t.Run("policy="+string(policy), func(t *testing.T) {
+			provider := EndpointProviderDeclaration{Endpoints: []EndpointDeclaration{{
+				Path: "/sse", Method: EndpointMethodGet, OnClientDisconnect: policy,
+			}}}
+			require.NoError(t, validators.GlobalEntitiesValidator.Struct(provider))
+			for _, format := range []struct {
+				marshal   func(any) ([]byte, error)
+				unmarshal func([]byte, any) error
+			}{{yaml.Marshal, yaml.Unmarshal}, {json.Marshal, json.Unmarshal}} {
+				data, err := format.marshal(provider)
+				require.NoError(t, err)
+				if policy == "" {
+					require.NotContains(t, string(data), "on_client_disconnect")
+				}
+				var got EndpointProviderDeclaration
+				require.NoError(t, format.unmarshal(data, &got))
+				require.Equal(t, provider.Endpoints, got.Endpoints)
+			}
+			data, err := parser.MarshalCBOR(provider)
+			require.NoError(t, err)
+			cached, err := parser.UnmarshalCBOR[EndpointProviderDeclaration](data)
+			require.NoError(t, err)
+			require.Equal(t, provider.Endpoints, cached.Endpoints)
+		})
+	}
+	invalid := EndpointDeclaration{Path: "/sse", Method: EndpointMethodGet, OnClientDisconnect: "abort"}
+	require.Error(t, validators.GlobalEntitiesValidator.Struct(invalid))
+	_, err := parser.UnmarshalYaml[EndpointDeclaration]("path: /sse\nmethod: GET\non_client_disconnect: abort")
+	require.Error(t, err)
+	_, err = parser.UnmarshalYaml[EndpointProviderDeclaration]("endpoints:\n  - {path: /sse, method: GET, on_client_disconnect: abort}")
+	require.Error(t, err)
+	require.Error(t, json.Unmarshal([]byte(`{"endpoints":[{"path":"/sse","method":"GET","on_client_disconnect":"abort"}]}`), &EndpointProviderDeclaration{}))
+}
 
 func TestUnmarshalEndpointDeclarationFromYaml(t *testing.T) {
 	const data = `settings:
