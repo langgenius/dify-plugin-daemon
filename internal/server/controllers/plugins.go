@@ -325,7 +325,7 @@ type listPluginsByCategoryRequest struct {
 	PageSize int                            `form:"page_size" validate:"required,min=1,max=256"`
 	Query    string                         `form:"query" validate:"omitempty,max=256"`
 	Tags     []manifest_entities.PluginTag  `form:"tags" validate:"omitempty,max=128,dive,plugin_tag"`
-	Language string                         `form:"language" validate:"omitempty,oneof=en_US zh_Hans ja_JP pt_BR"`
+	Language string                         `form:"language" validate:"omitempty,oneof=en_US zh_Hans ja_JP pt_BR fr_FR"`
 }
 
 func ListPluginsByCategory(c *gin.Context) {

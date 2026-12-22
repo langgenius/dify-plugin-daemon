@@ -5,6 +5,7 @@ description:
   en_US: "Models provided by {{ .PluginName }}."
   zh_Hans: "{{ .PluginName | SnakeToCamel }} 提供的模型。"
   ja_JP: "{{ .PluginName | SnakeToCamel }}が提供するモデル。"
+  fr_FR: "Modèles fournis par {{ .PluginName }}."
 icon_small:
   en_US: "icon_s_en.svg"
 icon_large:
@@ -15,6 +16,7 @@ help:
     en_US: "Get your API Key from {{ .PluginName }}"
     zh_Hans: "从 {{ .PluginName | SnakeToCamel }} 获取 API Key"
     ja_JP: "{{ .PluginName | SnakeToCamel }}からAPIキーを取得"
+    fr_FR: "Obtenez votre clé API auprès de {{ .PluginName }}"
   url:
     en_US: "https://__put_your_url_here__/account/api-keys"
 supported_model_types:
@@ -30,10 +32,12 @@ model_credential_schema:
       en_US: Model Name
       zh_Hans: 模型名称
       ja_JP: モデル名
+      fr_FR: Nom du modèle
     placeholder:
       en_US: Enter your model name
       zh_Hans: 输入模型名称
       ja_JP: モデル名を入力してください
+      fr_FR: Saisissez le nom de votre modèle
   credential_form_schemas:
     - variable: openai_api_key
       label:
@@ -43,6 +47,7 @@ model_credential_schema:
       placeholder:
         zh_Hans: 在此输入您的 API Key
         en_US: Enter your API Key
+        fr_FR: Saisissez votre clé API
 provider_credential_schema:
   credential_form_schemas:
     - variable: openai_api_key
@@ -53,6 +58,7 @@ provider_credential_schema:
       placeholder:
         zh_Hans: 在此输入您的 API Key
         en_US: Enter your API Key
+        fr_FR: Saisissez votre clé API
 models:
 {{- if HasSubstring "llm" .SupportedModelTypes }}
   llm:

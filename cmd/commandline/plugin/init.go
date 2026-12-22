@@ -48,6 +48,8 @@ var (
 	jaJpReadme []byte
 	//go:embed templates/readme/pt_BR.md
 	ptBrReadme []byte
+	//go:embed templates/readme/fr_FR.md
+	frFrReadme []byte
 )
 
 var icon = map[string]map[string][]byte{
@@ -545,6 +547,7 @@ func (m model) createPlugin() {
 			"zh_Hans": zhHansReadme,
 			"ja_JP":   jaJpReadme,
 			"pt_BR":   ptBrReadme,
+			"fr_FR":   frFrReadme,
 		}
 
 		for _, lang := range selectedLanguages {
