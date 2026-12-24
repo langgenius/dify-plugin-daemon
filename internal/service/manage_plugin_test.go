@@ -494,6 +494,176 @@ func TestListToolsDeterministicPaginationOrder(t *testing.T) {
 	require.Equal(t, []string{"author/tool-1"}, decodePage(2, 2))
 }
 
+func TestListAgentStrategiesDeterministicPaginationOrder(t *testing.T) {
+	setupPluginCategoryListTestDB(t)
+
+	baseTime := time.Date(2026, time.July, 23, 12, 0, 0, 0, time.UTC)
+	entries := []struct {
+		id        string
+		createdAt time.Time
+		pluginID  string
+		provider  string
+		checksum  string
+	}{
+		{
+			id:        "00000000-0000-0000-0000-000000000001",
+			createdAt: baseTime,
+			pluginID:  "author/agent-1",
+			provider:  "agent-1",
+			checksum:  strings.Repeat("1", 32),
+		},
+		{
+			id:        "00000000-0000-0000-0000-000000000002",
+			createdAt: baseTime,
+			pluginID:  "author/agent-2",
+			provider:  "agent-2",
+			checksum:  strings.Repeat("2", 32),
+		},
+		{
+			id:        "00000000-0000-0000-0000-000000000003",
+			createdAt: baseTime.Add(time.Second),
+			pluginID:  "author/agent-3",
+			provider:  "agent-3",
+			checksum:  strings.Repeat("3", 32),
+		},
+	}
+
+	for _, entry := range entries {
+		identifier := entry.pluginID + ":1.0.0@" + entry.checksum
+		require.NoError(t, db.Create(&models.PluginDeclaration{
+			PluginUniqueIdentifier: identifier,
+			PluginID:               entry.pluginID,
+			Declaration: plugin_entities.PluginDeclaration{
+				PluginDeclarationWithoutAdvancedFields: plugin_entities.PluginDeclarationWithoutAdvancedFields{
+					Name: entry.provider,
+				},
+				AgentStrategy: &plugin_entities.AgentStrategyProviderDeclaration{
+					Identity: plugin_entities.AgentStrategyProviderIdentity{
+						ToolProviderIdentity: plugin_entities.ToolProviderIdentity{
+							Author: "author",
+							Name:   entry.provider,
+						},
+					},
+				},
+			},
+		}))
+		require.NoError(t, db.Create(&models.AgentStrategyInstallation{
+			Model: models.Model{
+				ID:        entry.id,
+				CreatedAt: entry.createdAt,
+				UpdatedAt: entry.createdAt,
+			},
+			TenantID:               "tenant-1",
+			Provider:               entry.provider,
+			PluginID:               entry.pluginID,
+			PluginUniqueIdentifier: identifier,
+		}))
+	}
+
+	decodePage := func(page int, pageSize int) []string {
+		resp := ListAgentStrategies("tenant-1", page, pageSize)
+		require.Equal(t, 0, resp.Code)
+		raw, err := json.Marshal(resp.Data)
+		require.NoError(t, err)
+		var rows []struct {
+			PluginID string `json:"plugin_id"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &rows))
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.PluginID)
+		}
+		return ids
+	}
+
+	require.Equal(t, []string{"author/agent-3", "author/agent-2"}, decodePage(1, 2))
+	require.Equal(t, []string{"author/agent-1"}, decodePage(2, 2))
+}
+
+func TestListDatasourcesDeterministicPaginationOrder(t *testing.T) {
+	setupPluginCategoryListTestDB(t)
+
+	baseTime := time.Date(2026, time.July, 23, 12, 0, 0, 0, time.UTC)
+	entries := []struct {
+		id        string
+		createdAt time.Time
+		pluginID  string
+		provider  string
+		checksum  string
+	}{
+		{
+			id:        "00000000-0000-0000-0000-000000000001",
+			createdAt: baseTime,
+			pluginID:  "author/ds-1",
+			provider:  "ds-1",
+			checksum:  strings.Repeat("1", 32),
+		},
+		{
+			id:        "00000000-0000-0000-0000-000000000002",
+			createdAt: baseTime,
+			pluginID:  "author/ds-2",
+			provider:  "ds-2",
+			checksum:  strings.Repeat("2", 32),
+		},
+		{
+			id:        "00000000-0000-0000-0000-000000000003",
+			createdAt: baseTime.Add(time.Second),
+			pluginID:  "author/ds-3",
+			provider:  "ds-3",
+			checksum:  strings.Repeat("3", 32),
+		},
+	}
+
+	for _, entry := range entries {
+		identifier := entry.pluginID + ":1.0.0@" + entry.checksum
+		require.NoError(t, db.Create(&models.PluginDeclaration{
+			PluginUniqueIdentifier: identifier,
+			PluginID:               entry.pluginID,
+			Declaration: plugin_entities.PluginDeclaration{
+				PluginDeclarationWithoutAdvancedFields: plugin_entities.PluginDeclarationWithoutAdvancedFields{
+					Name: entry.provider,
+				},
+				Datasource: &plugin_entities.DatasourceProviderDeclaration{
+					Identity: plugin_entities.DatasourceProviderIdentity{
+						Author: "author",
+						Name:   entry.provider,
+					},
+				},
+			},
+		}))
+		require.NoError(t, db.Create(&models.DatasourceInstallation{
+			Model: models.Model{
+				ID:        entry.id,
+				CreatedAt: entry.createdAt,
+				UpdatedAt: entry.createdAt,
+			},
+			TenantID:               "tenant-1",
+			Provider:               entry.provider,
+			PluginID:               entry.pluginID,
+			PluginUniqueIdentifier: identifier,
+		}))
+	}
+
+	decodePage := func(page int, pageSize int) []string {
+		resp := ListDatasources("tenant-1", page, pageSize)
+		require.Equal(t, 0, resp.Code)
+		raw, err := json.Marshal(resp.Data)
+		require.NoError(t, err)
+		var rows []struct {
+			PluginID string `json:"plugin_id"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &rows))
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.PluginID)
+		}
+		return ids
+	}
+
+	require.Equal(t, []string{"author/ds-3", "author/ds-2"}, decodePage(1, 2))
+	require.Equal(t, []string{"author/ds-1"}, decodePage(2, 2))
+}
+
 func setupPluginCategoryListTestDB(t *testing.T) {
 	t.Helper()
 
