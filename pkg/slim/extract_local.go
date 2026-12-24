@@ -23,7 +23,10 @@ func ExtractLocal(opts ExtractOptions, local *LocalConfig) (*ExtractResult, erro
 		return nil, NewError(ErrConfigInvalid, "local.folder is required when extract uses -id")
 	}
 
-	workingPath := pluginWorkingPath(local.Folder, opts.PluginID)
+	workingPath, err := pluginWorkingPath(local.Folder, opts.PluginID)
+	if err != nil {
+		return nil, err
+	}
 	result, err := extractLocalPath(workingPath, opts.PluginID)
 	if err == nil {
 		return result, nil
