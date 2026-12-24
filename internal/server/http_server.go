@@ -19,7 +19,7 @@ import (
 )
 
 // server starts a http server and returns a function to stop it
-func (app *App) server(config *app.Config) func() {
+func (app *App) server(config *app.Config) func() error {
 	engine := gin.New()
 	engine.Use(log.RecoveryMiddleware())
 	engine.Use(log.TraceMiddleware())
@@ -98,11 +98,22 @@ func (app *App) server(config *app.Config) func() {
 		}
 	}()
 
-	return func() {
-		if err := srv.Shutdown(context.Background()); err != nil {
-			log.Panic("server shutdown failed", "error", err)
-		}
+	return func() error {
+		return shutdownServer(srv, time.Duration(config.ServerShutdownTimeout)*time.Second)
 	}
+}
+
+func shutdownServer(srv *http.Server, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	log.Info("http server draining", "timeout", timeout.String())
+	start := time.Now()
+	if err := srv.Shutdown(ctx); err != nil {
+		return fmt.Errorf("http server did not drain within %s: %w", timeout, err)
+	}
+	log.Info("http server drained", "elapsed", time.Since(start).String())
+	return nil
 }
 
 func (app *App) pluginGroup(group *gin.RouterGroup, config *app.Config) {

@@ -26,10 +26,11 @@ const (
 
 type Config struct {
 	// server
-	ServerHost     string `envconfig:"SERVER_HOST"`
-	ServerPort     uint16 `envconfig:"SERVER_PORT" validate:"required"`
-	ServerKey      string `envconfig:"SERVER_KEY" validate:"required"`
-	ServerTimeZone string `envconfig:"SERVER_TZ" default:"UTC" validate:"timezone"`
+	ServerHost            string `envconfig:"SERVER_HOST"`
+	ServerPort            uint16 `envconfig:"SERVER_PORT" validate:"required"`
+	ServerShutdownTimeout int    `envconfig:"SERVER_SHUTDOWN_TIMEOUT" validate:"omitempty,min=1"`
+	ServerKey             string `envconfig:"SERVER_KEY" validate:"required"`
+	ServerTimeZone        string `envconfig:"SERVER_TZ" default:"UTC" validate:"timezone"`
 
 	// admin api enable
 	AdminApiEnabled bool   `envconfig:"ADMIN_API_ENABLED" default:"false"`
