@@ -208,7 +208,7 @@ func TestListPluginsByCategoryRequestBindsFilters(t *testing.T) {
 
 	request := httptest.NewRequest(
 		http.MethodGet,
-		"/plugin/tenant-1/tool/list?page=2&page_size=25&query=Weather&tags=search&tags=rag&language=zh_Hans",
+		"/plugin/tenant-1/tool/list?page=2&page_size=25&query=Weather&tags=search&tags=rag&tags=devtools&language=zh_Hans",
 		nil,
 	)
 	response := httptest.NewRecorder()
@@ -226,6 +226,7 @@ func TestListPluginsByCategoryRequestBindsFilters(t *testing.T) {
 		[]manifest_entities.PluginTag{
 			manifest_entities.PLUGIN_TAG_SEARCH,
 			manifest_entities.PLUGIN_TAG_RAG,
+			manifest_entities.PLUGIN_TAG_DEVTOOLS,
 		},
 		received.Tags,
 	)

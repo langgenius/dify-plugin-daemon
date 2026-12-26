@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/go-playground/validator/v10"
@@ -155,7 +156,7 @@ type PluginDeclarationWithoutAdvancedFields struct {
 	Resource    PluginResourceRequirement          `json:"resource" yaml:"resource,omitempty" validate:"required"`
 	Plugins     PluginExtensions                   `json:"plugins" yaml:"plugins,omitempty" validate:"required"`
 	Meta        PluginMeta                         `json:"meta" yaml:"meta,omitempty" validate:"required"`
-	Tags        []manifest_entities.PluginTag      `json:"tags" yaml:"tags,omitempty" validate:"omitempty,dive,plugin_tag,max=128"`
+	Tags        []manifest_entities.PluginTag      `json:"tags" yaml:"tags,omitempty" validate:"omitempty,dive,plugin_manifest_tag,max=128"`
 	CreatedAt   time.Time                          `json:"created_at" yaml:"created_at,omitempty" validate:"required"`
 	Privacy     *string                            `json:"privacy,omitempty" yaml:"privacy,omitempty" validate:"omitempty"`
 	Repo        *string                            `json:"repo,omitempty" yaml:"repo,omitempty" validate:"omitempty,url"`
@@ -308,6 +309,15 @@ func (p *PluginDeclaration) ManifestValidate() error {
 	return nil
 }
 
+func (p *PluginDeclaration) defaultProviderTags() []manifest_entities.PluginTag {
+	// Keep all tags on the manifest for listing and filtering. Dify also
+	// excludes agent and trigger from its ToolLabelEnum.
+	return slices.DeleteFunc(slices.Clone(p.Tags), func(tag manifest_entities.PluginTag) bool {
+		return tag.IsManifestOnly() || (p.Tool != nil &&
+			(tag == manifest_entities.PLUGIN_TAG_AGENT || tag == manifest_entities.PLUGIN_TAG_TRIGGER))
+	})
+}
+
 // FillInDefaultValues prepares a declaration before it is shared with readers.
 // JSON encoding must not mutate cached declarations or re-encode nested values.
 func (p *PluginDeclaration) FillInDefaultValues() {
@@ -317,7 +327,7 @@ func (p *PluginDeclaration) FillInDefaultValues() {
 		}
 
 		if len(p.Tool.Identity.Tags) == 0 {
-			p.Tool.Identity.Tags = p.Tags
+			p.Tool.Identity.Tags = p.defaultProviderTags()
 		}
 	}
 
@@ -335,7 +345,7 @@ func (p *PluginDeclaration) FillInDefaultValues() {
 		}
 
 		if len(p.Trigger.Identity.Tags) == 0 {
-			p.Trigger.Identity.Tags = p.Tags
+			p.Trigger.Identity.Tags = p.defaultProviderTags()
 		}
 	}
 
