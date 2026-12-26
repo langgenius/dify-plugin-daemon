@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"errors"
 	"path/filepath"
 
 	"github.com/langgenius/dify-plugin-daemon/cmd/commandline/plugin"
@@ -78,7 +78,7 @@ If no parameters are provided, an interactive mode will be started.`,
 		Short: "Package",
 		Long:  "Package plugins",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			inputPath := filepath.Clean(args[0])
 
 			// using filename of input_path as output_path if not specified
@@ -89,8 +89,7 @@ If no parameters are provided, an interactive mode will be started.`,
 			} else {
 				base := filepath.Base(inputPath)
 				if base == "." || base == "/" {
-					fmt.Println("Error: invalid input path, you should specify the path outside of plugin directory")
-					return
+					return errors.New("invalid input path, specify --output_path or run from outside the plugin directory")
 				}
 				outputPath = base + ".difypkg"
 			}
@@ -105,6 +104,7 @@ If no parameters are provided, an interactive mode will be started.`,
 			}
 			maxSizeBytes := maxSizeMB * 1024 * 1024
 			plugin.PackagePlugin(inputPath, outputPath, maxSizeBytes)
+			return nil
 		},
 	}
 
@@ -174,15 +174,15 @@ If no parameters are provided, an interactive mode will be started.`,
 		Use:   "cleanup",
 		Short: "Cleanup old plugin versions in a working path",
 		Long:  "List all plugins under the working path, keep only the latest version per plugin, and delete older versions. Supports dry-run and interactive confirmation.",
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			workingPath := cmd.Flag("path").Value.String()
 			if workingPath == "" {
-				fmt.Println("Error: --path is required")
-				return
+				return errors.New("--path is required")
 			}
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
 			yes, _ := cmd.Flags().GetBool("yes")
 			plugin.CleanupWorkingPath(workingPath, dryRun, yes)
+			return nil
 		},
 	}
 	pluginReadmeListCommand = &cobra.Command{
@@ -195,7 +195,6 @@ If no parameters are provided, an interactive mode will be started.`,
 			plugin.ListReadme(pluginPath)
 		},
 	}
-
 )
 
 func init() {
