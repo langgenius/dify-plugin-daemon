@@ -127,6 +127,8 @@ Responses produced by `InternalServerError` now use the fixed message `Internal 
 The HTTP status, response code, error type, and JSON structure are preserved; original errors and stack traces remain in server logs.
 Clients must use status and error codes instead of matching internal exception text.
 
+When a streamed plugin invocation exceeds its execution limit, the daemon sends `PluginExecutionTimeoutError` inside the `PluginInvokeError` envelope. The timeout message names `PLUGIN_MAX_EXECUTION_TIMEOUT` and reports the configured limit in seconds. For an Agent node, this limit covers the entire strategy run, including model and tool calls across all iterations.
+
 Endpoint stream failures return a generic HTTP 500 before response headers are sent.
 After headers are sent, the daemon interrupts the response without appending an error message, including through other daemon nodes.
 Clients must handle response-body read errors and discard incomplete results.
