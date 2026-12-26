@@ -25,8 +25,11 @@ defer s.Close()
 // Non-blocking write (errors if full)
 err := s.Write(data)
 
-// Blocking write (waits for space)
+// Blocking write (waits for space or stream closure)
 s.WriteBlocking(data)
+
+// Context-aware write (also stops on cancellation)
+err = s.WriteBlockingContext(ctx, data)
 
 // Propagate errors
 s.WriteError(err)
@@ -34,6 +37,8 @@ s.WriteError(err)
 // Signal completion
 s.Close()
 ```
+
+If the context cancels a write, `WriteBlockingContext` returns the cancellation cause without removing queued items. If stream closure stops the write, it returns `nil` without enqueueing the item.
 
 ### Consumer Operations
 ```go
