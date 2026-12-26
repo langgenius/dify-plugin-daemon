@@ -1,6 +1,7 @@
 package calldify
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"net/http"
@@ -35,6 +36,54 @@ func TestBackwardsLLMTimeoutInheritance(t *testing.T) {
 	}
 }
 
+func backwardsTestFrame(body []byte) []byte {
+	header := make([]byte, 14)
+	header[0] = 0x0f
+	binary.LittleEndian.PutUint16(header[2:4], 10)
+	binary.LittleEndian.PutUint32(header[4:8], uint32(len(body)))
+	return append(header, body...)
+}
+
+func TestBackwardsLLMDeliversBurstBeforeError(t *testing.T) {
+	routine.InitPool(16)
+	const count = 2049
+	var frames bytes.Buffer
+	// The parser should still skip an invalid nested chunk by default.
+	frames.Write(backwardsTestFrame([]byte(`{"data":{}}`)))
+	for i := 0; i < count; i++ {
+		body := fmt.Sprintf(`{"data":{"model":"fixture","delta":{"index":0,"message":{"role":"assistant","content":"%d"}}}}`, i)
+		frames.Write(backwardsTestFrame([]byte(body)))
+	}
+	frames.Write(backwardsTestFrame([]byte(`{"error":"upstream failed"}`)))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(frames.Bytes())
+	}))
+	defer server.Close()
+	invocation, err := NewDifyInvocationDaemon(NewDifyInvocationDaemonPayload{
+		BaseUrl: server.URL, ReadTimeout: 5000, ResponseMaxBufferSize: 1024,
+	})
+	require.NoError(t, err)
+	response, err := invocation.InvokeLLM(&dify_invocation.InvokeLLMRequest{
+		InvokeLLMSchema: dify_invocation.InvokeLLMSchema{Stream: true},
+	})
+	require.NoError(t, err)
+	defer response.Close()
+
+	// Let the queue fill before the caller starts reading.
+	require.Eventually(t, func() bool { return response.Size() == 1024 }, 2*time.Second, time.Millisecond)
+	for i := 0; i < count; i++ {
+		require.True(t, response.Next())
+		chunk, err := response.Read()
+		require.NoError(t, err)
+		require.Equal(t, fmt.Sprint(i), chunk.Delta.Message.Content)
+	}
+	require.True(t, response.Next())
+	_, err = response.Read()
+	require.EqualError(t, err, "request failed: upstream failed")
+	require.False(t, response.Next())
+}
+
 func TestBackwardsLLMEndpointsUseNewBudgets(t *testing.T) {
 	routine.InitPool(16)
 	for _, structured := range []bool{false, true} {
@@ -55,11 +104,7 @@ func TestBackwardsLLMEndpointsUseNewBudgets(t *testing.T) {
 					case <-time.After(140 * time.Millisecond):
 					}
 					body := []byte(`{"data":{"model":"fixture","delta":{"index":0,"message":{"role":"assistant","content":"ok"}},"structured_output":{"answer":"ok"}}}`)
-					header := make([]byte, 14)
-					header[0] = 0x0f
-					binary.LittleEndian.PutUint16(header[2:4], 10)
-					binary.LittleEndian.PutUint32(header[4:8], uint32(len(body)))
-					_, _ = w.Write(append(header, body...))
+					_, _ = w.Write(backwardsTestFrame(body))
 				}))
 				defer server.Close()
 				invocation, err := NewDifyInvocationDaemon(NewDifyInvocationDaemonPayload{

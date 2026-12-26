@@ -1,10 +1,12 @@
 package stream
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -18,16 +20,14 @@ func TestStreamGenerator(t *testing.T) {
 
 	go func() {
 		for i := 0; i < 10000; i++ {
-			response.Write(i)
-			time.Sleep(time.Microsecond)
+			response.WriteBlocking(i)
 		}
 		wg.Done()
 	}()
 
 	go func() {
 		for i := 0; i < 10000; i++ {
-			response.Write(i)
-			time.Sleep(time.Microsecond)
+			response.WriteBlocking(i)
 		}
 		wg.Done()
 	}()
@@ -48,7 +48,7 @@ func TestStreamGenerator(t *testing.T) {
 	}
 
 	if msg != 20000 {
-		t.Errorf("Expected 10000 messages, got %d", msg)
+		t.Errorf("Expected 20000 messages, got %d", msg)
 	}
 }
 
@@ -57,8 +57,7 @@ func TestStreamGeneratorErrorMessage(t *testing.T) {
 
 	go func() {
 		for i := 0; i < 10000; i++ {
-			response.Write(i)
-			time.Sleep(time.Microsecond)
+			response.WriteBlocking(i)
 		}
 		response.WriteError(errors.New("test error"))
 		response.Close()
@@ -80,8 +79,7 @@ func TestStreamGeneratorWrapper(t *testing.T) {
 
 	go func() {
 		for i := 0; i < 10000; i++ {
-			response.Write(i)
-			time.Sleep(time.Microsecond)
+			response.WriteBlocking(i)
 		}
 		response.Close()
 	}()
@@ -93,6 +91,32 @@ func TestStreamGeneratorWrapper(t *testing.T) {
 	if nums != 10000 {
 		t.Errorf("Expected 10000 messages, got %d", nums)
 	}
+}
+
+func TestStreamWriteBlockingContextCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewStream[int](1)
+		s.WriteBlocking(1)
+		assert.Error(t, s.Write(2))
+
+		ctx, cancel := context.WithCancelCause(context.Background())
+		result := make(chan error, 1)
+		go func() { result <- s.WriteBlockingContext(ctx, 2) }()
+		go s.WriteBlocking(3)
+		synctest.Wait()
+		assert.Empty(t, result)
+
+		cause := errors.New("stop waiting")
+		cancel(cause)
+		assert.ErrorIs(t, <-result, cause)
+		first, err := s.Read()
+		assert.NoError(t, err)
+		assert.Equal(t, 1, first)
+		synctest.Wait()
+		next, err := s.Read()
+		assert.NoError(t, err)
+		assert.Equal(t, 3, next)
+	})
 }
 
 func TestStreamBlockingWrite(t *testing.T) {
