@@ -1,6 +1,6 @@
 # Stream Operations
 
-Thread-safe, generic streaming for async producer-consumer patterns (`internal/utils/stream/`).
+Thread-safe, generic streaming for async producer-consumer patterns (`pkg/utils/stream/`).
 
 **Related Documentation:**
 - [HTTP Requests](http-requests.md) - HTTP streams using `RequestAndParseStream`
