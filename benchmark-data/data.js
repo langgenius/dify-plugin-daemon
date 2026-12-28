@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798082625264,
+  "lastUpdate": 1798424299623,
   "repoUrl": "https://github.com/langgenius/dify-plugin-daemon",
   "entries": {
     "Go Benchmark": [
@@ -24292,6 +24292,354 @@ window.BENCHMARK_DATA = {
           {
             "name": "BenchmarkStream (github.com/langgenius/dify-plugin-daemon/pkg/utils/stream) - ns/op",
             "value": 19.4,
+            "unit": "ns/op",
+            "extra": "1000000000 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkStream (github.com/langgenius/dify-plugin-daemon/pkg/utils/stream) - B/op",
+            "value": 15,
+            "unit": "B/op",
+            "extra": "1000000000 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkStream (github.com/langgenius/dify-plugin-daemon/pkg/utils/stream) - allocs/op",
+            "value": 0,
+            "unit": "allocs/op",
+            "extra": "1000000000 times\n2 procs"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "31929997+FFXN@users.noreply.github.com",
+            "name": "FFXN",
+            "username": "FFXN"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f7f3ca9cd4fa10575a26f6a164bc511cfaf1927b",
+          "message": "fix(serverless): report oversized plugin requests as bad requests (#886)\n\n* fix(serverless): report oversized plugin requests as bad requests\n\nRecognize wrapped payload limit errors in SSE responses and return a size limit and actionable guidance through the existing PluginInvokeError envelope. Keep other failures on their existing error paths.\n\n* docs: Dosu updates for PR #886\n\n---------\n\nCo-authored-by: dosubot[bot] <131922026+dosubot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-28T10:08:51+08:00",
+          "tree_id": "0eb21abdf8e09541a646b23063ca6a6e12271d0d",
+          "url": "https://github.com/langgenius/dify-plugin-daemon/commit/f7f3ca9cd4fa10575a26f6a164bc511cfaf1927b"
+        },
+        "date": 1798424299026,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "BenchmarkSplitTokenCountRequest100MiB (github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel)",
+            "value": 130030783,
+            "unit": "ns/op\t 806.41 MB/s\t212425208 B/op\t    1896 allocs/op",
+            "extra": "265 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkSplitTokenCountRequest100MiB (github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel) - ns/op",
+            "value": 130030783,
+            "unit": "ns/op",
+            "extra": "265 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkSplitTokenCountRequest100MiB (github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel) - MB/s",
+            "value": 806.41,
+            "unit": "MB/s",
+            "extra": "265 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkSplitTokenCountRequest100MiB (github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel) - B/op",
+            "value": 212425208,
+            "unit": "B/op",
+            "extra": "265 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkSplitTokenCountRequest100MiB (github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel) - allocs/op",
+            "value": 1896,
+            "unit": "allocs/op",
+            "extra": "265 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSONParallel (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 1642474,
+            "unit": "ns/op\t1824.50 MB/s\t 3461172 B/op\t   16035 allocs/op",
+            "extra": "22710 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSONParallel (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 1642474,
+            "unit": "ns/op",
+            "extra": "22710 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSONParallel (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 1824.5,
+            "unit": "MB/s",
+            "extra": "22710 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSONParallel (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 3461172,
+            "unit": "B/op",
+            "extra": "22710 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSONParallel (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 16035,
+            "unit": "allocs/op",
+            "extra": "22710 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 11560,
+            "unit": "ns/op\t 901.06 MB/s\t   12390 B/op\t      53 allocs/op",
+            "extra": "3090472 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 11560,
+            "unit": "ns/op",
+            "extra": "3090472 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 901.06,
+            "unit": "MB/s",
+            "extra": "3090472 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 12390,
+            "unit": "B/op",
+            "extra": "3090472 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 53,
+            "unit": "allocs/op",
+            "extra": "3090472 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 11677,
+            "unit": "ns/op\t 895.98 MB/s\t   12390 B/op\t      53 allocs/op",
+            "extra": "3105644 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 11677,
+            "unit": "ns/op",
+            "extra": "3105644 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 895.98,
+            "unit": "MB/s",
+            "extra": "3105644 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 12390,
+            "unit": "B/op",
+            "extra": "3105644 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 53,
+            "unit": "allocs/op",
+            "extra": "3105644 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 355078,
+            "unit": "ns/op\t 937.85 MB/s\t  383601 B/op\t    1634 allocs/op",
+            "extra": "104004 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 355078,
+            "unit": "ns/op",
+            "extra": "104004 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 937.85,
+            "unit": "MB/s",
+            "extra": "104004 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 383601,
+            "unit": "B/op",
+            "extra": "104004 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 1634,
+            "unit": "allocs/op",
+            "extra": "104004 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 2866935,
+            "unit": "ns/op\t 929.18 MB/s\t 3073490 B/op\t   13059 allocs/op",
+            "extra": "12370 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 2866935,
+            "unit": "ns/op",
+            "extra": "12370 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 929.18,
+            "unit": "MB/s",
+            "extra": "12370 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 3073490,
+            "unit": "B/op",
+            "extra": "12370 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=10/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 13059,
+            "unit": "allocs/op",
+            "extra": "12370 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 100306,
+            "unit": "ns/op\t 933.80 MB/s\t  112838 B/op\t     503 allocs/op",
+            "extra": "343372 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 100306,
+            "unit": "ns/op",
+            "extra": "343372 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 933.8,
+            "unit": "MB/s",
+            "extra": "343372 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 112838,
+            "unit": "B/op",
+            "extra": "343372 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=0 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 503,
+            "unit": "allocs/op",
+            "extra": "343372 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 99442,
+            "unit": "ns/op\t 942.38 MB/s\t  112858 B/op\t     503 allocs/op",
+            "extra": "369123 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 99442,
+            "unit": "ns/op",
+            "extra": "369123 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 942.38,
+            "unit": "MB/s",
+            "extra": "369123 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 112858,
+            "unit": "B/op",
+            "extra": "369123 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=1 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 503,
+            "unit": "allocs/op",
+            "extra": "369123 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 2975300,
+            "unit": "ns/op\t1007.30 MB/s\t 3485760 B/op\t   16035 allocs/op",
+            "extra": "12141 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 2975300,
+            "unit": "ns/op",
+            "extra": "12141 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 1007.3,
+            "unit": "MB/s",
+            "extra": "12141 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 3485760,
+            "unit": "B/op",
+            "extra": "12141 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=32 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 16035,
+            "unit": "allocs/op",
+            "extra": "12141 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities)",
+            "value": 23927426,
+            "unit": "ns/op\t1002.03 MB/s\t27676964 B/op\t  128260 allocs/op",
+            "extra": "1502 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - ns/op",
+            "value": 23927426,
+            "unit": "ns/op",
+            "extra": "1502 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - MB/s",
+            "value": 1002.03,
+            "unit": "MB/s",
+            "extra": "1502 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - B/op",
+            "value": 27676964,
+            "unit": "B/op",
+            "extra": "1502 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkDeclarationJSON/models=100/page=256 (github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities) - allocs/op",
+            "value": 128260,
+            "unit": "allocs/op",
+            "extra": "1502 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkStream (github.com/langgenius/dify-plugin-daemon/pkg/utils/stream)",
+            "value": 21.27,
+            "unit": "ns/op\t      15 B/op\t       0 allocs/op",
+            "extra": "1000000000 times\n2 procs"
+          },
+          {
+            "name": "BenchmarkStream (github.com/langgenius/dify-plugin-daemon/pkg/utils/stream) - ns/op",
+            "value": 21.27,
             "unit": "ns/op",
             "extra": "1000000000 times\n2 procs"
           },
