@@ -32,9 +32,9 @@ Serverless platforms like AWS Lambda Function URLs have strict payload size limi
 - **Transparent batching**: The daemon handles splitting and merging automatically — plugin developers don't need to implement any special logic
 - **Serial processing**: Each batch is processed serially to ensure consistent results
 - **Automatic merging**: Results from all batches are merged into a single response
-- **Error handling**: If a single text item exceeds the limit, the request will fail with a `ServerlessPayloadTooLargeError`
+- **Error handling**: If a single text item exceeds the limit, the request fails with a `ServerlessPayloadTooLargeError` inside the daemon. The daemon reports oversized invocations to clients as `InvokeBadRequestError` inside the `PluginInvokeError` envelope in the SSE stream, not as an HTTP error status. The error arguments include `reason` (`ServerlessPayloadTooLarge`), `payload_bytes`, `max_request_bytes`, and `item_index` when available.
 
-This feature prevents opaque errors when large embedding requests fail due to payload size limits.
+The error message states the configured limit and asks clients to reduce the input size and try again. For LLM requests, it suggests using smaller attachments or shortening the conversation history.
 
 ---
 

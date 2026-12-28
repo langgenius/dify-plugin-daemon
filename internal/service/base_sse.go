@@ -2,21 +2,57 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/access_types"
+	"github.com/langgenius/dify-plugin-daemon/internal/core/serverless_runtime"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/session_manager"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/exception"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	routinepkg "github.com/langgenius/dify-plugin-daemon/pkg/routine"
+	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/metrics"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/parser"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/routine"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/stream"
 )
+
+func sseErrorResponse(err error, fallback func(error) exception.PluginDaemonError) *entities.Response {
+	var oversized *serverless_runtime.ServerlessPayloadTooLargeError
+	if !errors.As(err, &oversized) {
+		return fallback(err).ToResponse()
+	}
+
+	log.Warn("serverless request exceeds payload limit", "error", oversized)
+	args := map[string]any{
+		"reason":            "ServerlessPayloadTooLarge",
+		"payload_bytes":     oversized.PayloadBytes,
+		"max_request_bytes": oversized.MaxRequestBytes,
+	}
+	if oversized.ItemIndex != nil {
+		args["item_index"] = *oversized.ItemIndex
+	}
+
+	const mebibyte = 1 << 20
+	limit := fmt.Sprintf("%d bytes", oversized.MaxRequestBytes)
+	if oversized.MaxRequestBytes%mebibyte == 0 {
+		limit = fmt.Sprintf("%d MiB", oversized.MaxRequestBytes/mebibyte)
+	}
+	advice := "Reduce the input size and try again."
+	if oversized.Action == access_types.PLUGIN_ACCESS_ACTION_INVOKE_LLM {
+		advice = "Use smaller attachments or shorten the conversation history."
+	}
+	return exception.InvokePluginError(&plugin_entities.ErrorResponse{
+		ErrorType: "InvokeBadRequestError",
+		Message:   fmt.Sprintf("The request exceeds the size limit of %s. %s", limit, advice),
+		Args:      args,
+	}).ToResponse()
+}
 
 // baseSSEService is a helper function to handle SSE service
 // it accepts a generator function that returns a stream response to gin context
@@ -48,7 +84,7 @@ func baseSSEService[R any](
 	pluginDaemonResponse, err := generator()
 
 	if err != nil {
-		writeData(exception.InternalServerError(err).ToResponse())
+		writeData(sseErrorResponse(err, exception.InternalServerError))
 		duration := time.Since(startTime).Seconds()
 		if onCompletion != nil {
 			onCompletion("error", duration)
@@ -65,7 +101,7 @@ func baseSSEService[R any](
 		for pluginDaemonResponse.Next() {
 			chunk, err := pluginDaemonResponse.Read()
 			if err != nil {
-				writeData(exception.InvokePluginError(err).ToResponse())
+				writeData(sseErrorResponse(err, exception.InvokePluginError))
 				status = "error"
 				break
 			}
