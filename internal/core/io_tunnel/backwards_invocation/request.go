@@ -1,13 +1,13 @@
 package backwards_invocation
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 
+	"github.com/langgenius/dify-plugin-daemon/internal/audit"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/dify_invocation"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/session_manager"
+	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 )
 
 type BackwardsInvocationType = dify_invocation.InvokeType
@@ -30,8 +30,13 @@ type BackwardsInvocation struct {
 	detailedRequest map[string]json.RawMessage
 	session         *session_manager.Session
 
+	op         *audit.Operation
+	stopCancel func() bool
+	errorClass string
+	streamed   bool
+
 	// writer is the writer that writes the data to the session
-	// NOTE: write operation will not raise errors
+	// Write failures are reported without recording writer errors or payloads.
 	writer BackwardsInvocationWriter
 
 	// backwardsInvocation is the backwards invocation that is used to invoke dify
@@ -60,22 +65,31 @@ func (bi *BackwardsInvocation) GetID() string {
 }
 
 func (bi *BackwardsInvocation) WriteError(err error) {
+	if bi.errorClass == "" {
+		bi.errorClass = "callback"
+	}
 	err1 := bi.writer.Write(
 		session_manager.PLUGIN_IN_STREAM_EVENT_RESPONSE,
 		NewErrorEvent(bi.id, err.Error()),
 	)
 	if err1 != nil {
-		log.WarnContext(context.Background(), "backwards_invocation.write_error", err1)
+		bi.writeFailed("backwards_invocation.write_error")
 	}
 }
 
+func (bi *BackwardsInvocation) writeFailed(message string) {
+	bi.errorClass = "write"
+	log.WarnContext(bi.session.RequestContext(), message, "backwards_request_id", audit.ID(bi.id), "error_class", "write")
+}
+
 func (bi *BackwardsInvocation) WriteResponse(message string, data any) {
+	bi.streamed = bi.streamed || message == "stream"
 	err := bi.writer.Write(
 		session_manager.PLUGIN_IN_STREAM_EVENT_RESPONSE,
 		NewResponseEvent(bi.id, message, data),
 	)
 	if err != nil {
-		log.WarnContext(context.Background(), "backwards_invocation.write_response error", err)
+		bi.writeFailed("backwards_invocation.write_response error")
 	}
 }
 
@@ -85,7 +99,20 @@ func (bi *BackwardsInvocation) EndResponse() {
 		NewEndEvent(bi.id),
 	)
 	if err != nil {
-		log.WarnContext(context.Background(), "backwards_invocation.write_response error", err)
+		bi.writeFailed("backwards_invocation.write_response error")
+	}
+	if bi.op != nil {
+		bi.stopCancel()
+		switch {
+		case bi.op.Context.Err() != nil:
+			bi.op.Fail(bi.op.Context.Err(), "callback")
+		case bi.errorClass != "":
+			bi.op.Finish("error", bi.errorClass)
+		case bi.streamed:
+			bi.op.Finish("stream_completed", "none")
+		default:
+			bi.op.Finish("success", "none")
+		}
 	}
 	bi.writer.Done()
 }

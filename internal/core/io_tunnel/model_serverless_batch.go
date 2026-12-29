@@ -77,8 +77,10 @@ func invokeTextEmbeddingServerlessAware(
 		)
 	}
 
+	op := session.StartAudit("plugin.invoke")
 	limiter, ok := runtime.(serverlessRequestBytesLimiter)
 	if !ok || limiter.MaxServerlessRequestBytes() <= 0 {
+		op.Finish("error", "batch_limit")
 		return nil, errors.New("serverless runtime request byte limit is unavailable")
 	}
 	maxRequestBytes := limiter.MaxServerlessRequestBytes()
@@ -93,13 +95,14 @@ func invokeTextEmbeddingServerlessAware(
 		},
 	)
 	if err != nil {
+		op.Fail(err, "batch_plan")
 		return nil, err
 	}
 	if len(batches) <= 1 {
-		return GenericInvokePlugin[requests.RequestInvokeTextEmbedding, model_entities.TextEmbeddingResult](
+		return invokeAudited[requests.RequestInvokeTextEmbedding, model_entities.TextEmbeddingResult](
 			session,
 			request,
-			1,
+			1, op,
 		)
 	}
 	observeServerlessBatchPlan(session, len(request.Texts), maxRequestBytes, batches)
@@ -107,10 +110,11 @@ func invokeTextEmbeddingServerlessAware(
 	response := stream.NewStream[model_entities.TextEmbeddingResult](1)
 	recorder := newPluginInvocationRecorder(session)
 	outcome := &pluginInvocationOutcomeTracker{}
-	ctx, cancel := context.WithCancel(session.RequestContext())
+	ctx, cancel := context.WithCancel(op.Context)
 	response.OnClose(cancel)
 	response.OnClose(func() {
 		recorder.record(outcome.outcome())
+		finishInvocation(op, outcome)
 	})
 
 	go coordinateTextEmbeddingBatches(ctx, session, request, batches, response, outcome)
@@ -130,20 +134,23 @@ func getTextEmbeddingNumTokensServerlessAware(
 		)
 	}
 
+	op := session.StartAudit("plugin.invoke")
 	limiter, ok := runtime.(serverlessRequestBytesLimiter)
 	if !ok || limiter.MaxServerlessRequestBytes() <= 0 {
+		op.Finish("error", "batch_limit")
 		return nil, errors.New("serverless runtime request byte limit is unavailable")
 	}
 	maxRequestBytes := limiter.MaxServerlessRequestBytes()
 	batches, err := splitTokenCountRequest(session, request, maxRequestBytes)
 	if err != nil {
+		op.Fail(err, "batch_plan")
 		return nil, err
 	}
 	if len(batches) <= 1 {
-		return GenericInvokePlugin[requests.RequestGetTextEmbeddingNumTokens, model_entities.GetTextEmbeddingNumTokensResponse](
+		return invokeAudited[requests.RequestGetTextEmbeddingNumTokens, model_entities.GetTextEmbeddingNumTokensResponse](
 			session,
 			request,
-			1,
+			1, op,
 		)
 	}
 	observeServerlessBatchPlan(session, len(request.Texts), maxRequestBytes, batches)
@@ -151,10 +158,11 @@ func getTextEmbeddingNumTokensServerlessAware(
 	response := stream.NewStream[model_entities.GetTextEmbeddingNumTokensResponse](1)
 	recorder := newPluginInvocationRecorder(session)
 	outcome := &pluginInvocationOutcomeTracker{}
-	ctx, cancel := context.WithCancel(session.RequestContext())
+	ctx, cancel := context.WithCancel(op.Context)
 	response.OnClose(cancel)
 	response.OnClose(func() {
 		recorder.record(outcome.outcome())
+		finishInvocation(op, outcome)
 	})
 
 	go coordinateTokenCountBatches(ctx, session, request, batches, response, outcome)

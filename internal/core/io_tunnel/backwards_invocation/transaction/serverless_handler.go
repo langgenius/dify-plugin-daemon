@@ -10,21 +10,26 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/langgenius/dify-plugin-daemon/internal/audit"
+	"github.com/langgenius/dify-plugin-daemon/internal/core/dify_invocation"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/backwards_invocation"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/plugin_manager"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/session_manager"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/parser"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type ServerlessTransactionHandler struct {
-	maxTimeout time.Duration
+	maxTimeout    time.Duration
+	newInvocation func() dify_invocation.BackwardsInvocation
 }
 
 func NewServerlessTransactionHandler(maxTimeout time.Duration) *ServerlessTransactionHandler {
 	return &ServerlessTransactionHandler{
-		maxTimeout: maxTimeout,
+		maxTimeout:    maxTimeout,
+		newInvocation: func() dify_invocation.BackwardsInvocation { return plugin_manager.Manager().BackwardsInvocation() },
 	}
 }
 
@@ -177,15 +182,22 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 				}
 
 				cacheErrorKind := session_manager.SessionCacheErrorKind(err)
+				unknown := (&session_manager.Session{ID: sessionId}).WithRequestContext(ctx.Request.Context())
+				op := unknown.StartAudit("plugin.backwards",
+					attribute.String("backwards_request_id", audit.ID(backwardsRequestId)),
+					attribute.String("transport", "serverless"),
+					attribute.String("cache_error_kind", cacheErrorKind))
+				op.Finish("error", "session_cache")
+				ctx.Request = ctx.Request.WithContext(op.Context)
 				log.WarnContext(
-					ctx.Request.Context(),
+					op.Context,
 					"failed to get session info from cache",
-					"session_id", sessionId,
-					"backwards_request_id", backwardsRequestId,
-					"cache_key", session_manager.SessionCacheKey(sessionId),
+					"session_id", audit.ID(sessionId),
+					"backwards_request_id", audit.ID(backwardsRequestId),
+					"cache_key", session_manager.SessionCacheKey(audit.ID(sessionId)),
 					"cache_error_kind", cacheErrorKind,
 					"cache_error_hint", session_manager.SessionCacheErrorHint(cacheErrorKind),
-					"error", err,
+					"error_class", "session_cache",
 				)
 
 				respData := backwards_invocation.BackwardsInvocationResponseEvent{
@@ -201,11 +213,9 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 				_, writeErr := ctx.Writer.Write(parser.MarshalJsonBytes(respData))
 				if writeErr != nil {
 					log.ErrorContext(
-						ctx.Request.Context(),
+						op.Context,
 						"failed to write serverless transaction error response",
-						"session_id", sessionId,
-						"backwards_request_id", backwardsRequestId,
-						"error", writeErr,
+						"session_id", audit.ID(sessionId), "backwards_request_id", audit.ID(backwardsRequestId), "error_class", "write",
 					)
 				}
 				_ = writer.Close()
@@ -216,21 +226,21 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 
 			// Bind the backwards invocation on a transaction-local copy.
 			// Concurrent requests may share the same in-memory session.
-			session := *shared
-			ctxRequestContext := ctx.Request.Context()
-			ctxRequestContext = log.WithTrace(ctxRequestContext, session.TraceContext)
-			ctxRequestContext = log.WithIdentity(ctxRequestContext, session.IdentityContext)
+			ctxRequestContext, cancel := context.WithTimeout(ctx.Request.Context(), h.maxTimeout)
+			defer cancel()
+			ctxRequestContext = audit.Restore(ctxRequestContext, shared.TraceContext)
+			ctxRequestContext = log.WithIdentity(ctxRequestContext, shared.IdentityContext)
+			session := shared.WithRequestContext(ctxRequestContext)
 			ctx.Request = ctx.Request.WithContext(ctxRequestContext)
 
 			// bind the backwards invocation
-			pluginManager := plugin_manager.Manager()
-			session.BindBackwardsInvocation(pluginManager.BackwardsInvocation())
-			serverlessResponseWriter := NewServerlessTransactionWriter(&session, writer)
+			session.BindBackwardsInvocation(h.newInvocation())
+			serverlessResponseWriter := NewServerlessTransactionWriter(session, writer)
 
 			if err := backwards_invocation.InvokeDify(
 				session.Declaration,
 				session.InvokeFrom,
-				&session,
+				session,
 				serverlessResponseWriter,
 				sessionMessage.Data,
 			); err != nil {
@@ -248,8 +258,8 @@ func (h *ServerlessTransactionHandler) Handle(ctx *gin.Context, sessionId string
 			log.WarnContext(
 				ctx.Request.Context(),
 				"invoke dify failed, received errors",
-				"session_id", sessionId,
-				"error", err,
+				"session_id", audit.ID(sessionId),
+				"error_class", "invalid_event",
 			)
 		},
 		func(plugin_entities.PluginLogEvent) {}, //log

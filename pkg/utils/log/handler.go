@@ -110,7 +110,7 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.opts.JSON {
+	if h.opts.JSON || (ctx != nil && ctx.Value(auditKey{}) != nil) {
 		return h.writeJSON(fields)
 	}
 	return h.writeText(fields)
@@ -293,4 +293,14 @@ func captureStackTrace() string {
 		}
 	}
 	return sb.String()
+}
+
+type auditKey struct{}
+
+// Audit emits JSON through the same synchronized sink even with text logging or
+// a raised diagnostic level. The caller supplies only preselected scalar fields.
+func Audit(ctx context.Context, message string, caller uintptr, attrs []slog.Attr) {
+	r := slog.NewRecord(time.Now(), slog.LevelInfo, message, caller)
+	r.AddAttrs(attrs...)
+	_ = slog.Default().Handler().Handle(context.WithValue(ctx, auditKey{}, true), r)
 }

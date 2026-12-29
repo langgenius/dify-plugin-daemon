@@ -46,3 +46,6 @@ func (w *ServerlessTransactionWriter) Write(event session_manager.PLUGIN_IN_STRE
 func (w *ServerlessTransactionWriter) Done() {
 	w.writeFlushCloser.Close()
 }
+
+// ServerlessCallback identifies the transport without decoding any request data.
+func (*ServerlessTransactionWriter) ServerlessCallback() {}

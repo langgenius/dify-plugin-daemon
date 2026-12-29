@@ -1,13 +1,19 @@
 package log
 
-import "context"
+import (
+	"context"
+
+	"go.opentelemetry.io/otel/trace"
+)
 
 type traceContextKey struct{}
 type identityContextKey struct{}
 
 type TraceContext struct {
-	TraceID string `json:"trace_id"`
-	SpanID  string `json:"span_id"`
+	// Empty on older cached sessions, which historically propagated 01.
+	TraceFlags string `json:"trace_flags,omitempty"`
+	TraceID    string `json:"trace_id"`
+	SpanID     string `json:"span_id"`
 }
 
 type Identity struct {
@@ -51,4 +57,14 @@ func EnsureTrace(ctx context.Context) context.Context {
 		})
 	}
 	return ctx
+}
+
+// SpanTrace captures the current OTel span for log correlation and session caching.
+func SpanTrace(ctx context.Context) (TraceContext, bool) {
+	if ctx != nil {
+		if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+			return TraceContext{TraceID: sc.TraceID().String(), SpanID: sc.SpanID().String(), TraceFlags: sc.TraceFlags().String()}, true
+		}
+	}
+	return TraceFromContext(ctx)
 }

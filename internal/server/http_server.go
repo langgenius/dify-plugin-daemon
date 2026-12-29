@@ -106,6 +106,7 @@ func (app *App) server(config *app.Config) func() {
 }
 
 func (app *App) pluginGroup(group *gin.RouterGroup, config *app.Config) {
+	group.Use(controllers.AuditManagement(config.ServerKey))
 	group.Use(CheckingKey(config.ServerKey))
 
 	app.remoteDebuggingGroup(group.Group("/debugging"), config)

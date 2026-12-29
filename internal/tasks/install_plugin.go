@@ -33,10 +33,9 @@ type PluginUpgradeJob struct {
 func ProcessInstallJob(
 	ctx context.Context,
 	manager *plugin_manager.PluginManager,
-	tenants []string,
+	refs []InstallTaskRef,
 	runtimeType plugin_entities.PluginRuntimeType,
 	source string,
-	taskIDs []string,
 	job PluginInstallJob,
 ) {
 	startTime := time.Now()
@@ -49,12 +48,16 @@ func ProcessInstallJob(
 		metrics.PluginInstallationDuration.WithLabelValues(pluginID).Observe(duration)
 	}()
 
+	events := startInstallAudit(ctx, refs, runtimeType, source, "", job.Identifier)
+	defer events.finish()
+	taskIDs := events.ids
 	startTasks(taskIDs)
 	defer endTasks(taskIDs)
 
 	// if the plugin does not need runtime install, just save the installation to the database
 	if !job.NeedsRuntimeInstall {
-		if err := SaveInstallationForTenantsToDB(tenants, job, runtimeType, source); err != nil {
+		events.stage("fast_path")
+		if err := saveInstallations(refs, events, job, runtimeType, source); err != nil {
 			status = "failed"
 			SetTaskStatusForOnePlugin(taskIDs, job.Identifier, models.InstallTaskStatusFailed, err.Error())
 			return
@@ -67,9 +70,11 @@ func ProcessInstallJob(
 	SetTaskStatusForOnePlugin(taskIDs, job.Identifier, models.InstallTaskStatusRunning, "starting")
 
 	// start installation process
-	installationStream, err := manager.EnsureRuntime(ctx, job.Identifier)
+	events.stage("ensure_runtime")
+	installationStream, err := manager.EnsureRuntime(events.runtimeContext(ctx), job.Identifier)
 	if err != nil {
 		status = "failed"
+		events.class = "ensure_runtime"
 		SetTaskStatusForOnePlugin(taskIDs, job.Identifier, models.InstallTaskStatusFailed, fmt.Sprintf("failed to start installation: %v", err))
 		return
 	}
@@ -80,10 +85,11 @@ func ProcessInstallJob(
 		case installation_entities.PluginInstallEventInfo:
 			SetTaskMessageForOnePlugin(taskIDs, job.Identifier, resp.Data)
 		case installation_entities.PluginInstallEventError:
+			events.class = "runtime_error"
 			status = "failed"
 			SetTaskStatusForOnePlugin(taskIDs, job.Identifier, models.InstallTaskStatusFailed, resp.Data)
 		case installation_entities.PluginInstallEventDone:
-			if err := SaveInstallationForTenantsToDB(tenants, job, runtimeType, source); err != nil {
+			if err := saveInstallations(refs, events, job, runtimeType, source); err != nil {
 				status = "failed"
 				SetTaskStatusForOnePlugin(taskIDs, job.Identifier, models.InstallTaskStatusFailed, err.Error())
 				return
@@ -93,13 +99,14 @@ func ProcessInstallJob(
 			time.AfterFunc(time.Second*60, func() {
 				for _, taskID := range taskIDs {
 					if err := DeleteTask(taskID); err != nil {
-						log.Error("failed to delete task", "task_id", taskID, "error", err)
+						log.Error("failed to delete task", "task_id", taskID, "error_class", "delete")
 					}
 				}
 			})
 		}
 	})
 	if err != nil {
+		events.class = "runtime_stream"
 		status = "failed"
 		SetTaskStatusForOnePlugin(taskIDs, job.Identifier, models.InstallTaskStatusFailed, err.Error())
 	}
@@ -108,12 +115,14 @@ func ProcessInstallJob(
 func ProcessUpgradeJob(
 	ctx context.Context,
 	manager *plugin_manager.PluginManager,
-	tenants []string,
+	refs []InstallTaskRef,
 	runtimeType plugin_entities.PluginRuntimeType,
 	source string,
-	taskIDs []string,
 	job PluginUpgradeJob,
 ) {
+	events := startInstallAudit(ctx, refs, runtimeType, source, job.OriginalIdentifier, job.NewIdentifier)
+	defer events.finish()
+	taskIDs := events.ids
 	startTasks(taskIDs)
 	defer endTasks(taskIDs)
 
@@ -121,8 +130,10 @@ func ProcessUpgradeJob(
 	SetTaskStatusForOnePlugin(taskIDs, job.NewIdentifier, models.InstallTaskStatusRunning, "starting")
 
 	// start installation process
-	installationStream, err := manager.EnsureRuntime(ctx, job.NewIdentifier)
+	events.stage("ensure_runtime")
+	installationStream, err := manager.EnsureRuntime(events.runtimeContext(ctx), job.NewIdentifier)
 	if err != nil {
+		events.class = "ensure_runtime"
 		SetTaskStatusForOnePlugin(taskIDs, job.NewIdentifier, models.InstallTaskStatusFailed, fmt.Sprintf("failed to start installation: %v", err))
 		return
 	}
@@ -132,6 +143,7 @@ func ProcessUpgradeJob(
 		case installation_entities.PluginInstallEventInfo:
 			SetTaskMessageForOnePlugin(taskIDs, job.NewIdentifier, resp.Data)
 		case installation_entities.PluginInstallEventError:
+			events.class = "runtime_error"
 			SetTaskStatusForOnePlugin(taskIDs, job.NewIdentifier, models.InstallTaskStatusFailed, resp.Data)
 		case installation_entities.PluginInstallEventDone:
 			// Fetch the new declaration from DB now that the package has been installed.
@@ -144,11 +156,13 @@ func ProcessUpgradeJob(
 				},
 			)
 			if err != nil {
+				events.class = "declaration"
 				SetTaskStatusForOnePlugin(taskIDs, job.NewIdentifier, models.InstallTaskStatusFailed,
 					fmt.Sprintf("failed to get new plugin declaration after install: %v", err))
 				return
 			}
-			for _, tenantID := range tenants {
+			for i, ref := range refs {
+				tenantID := ref.TenantID
 				response, err := curd.UpgradePlugin(
 					tenantID,
 					job.OriginalIdentifier,
@@ -160,6 +174,7 @@ func ProcessUpgradeJob(
 					job.Meta,
 				)
 				if err != nil {
+					events.persistFailed(i)
 					SetTaskStatusForOnePlugin(taskIDs, job.NewIdentifier, models.InstallTaskStatusFailed, err.Error())
 					return
 				}
@@ -169,14 +184,16 @@ func ProcessUpgradeJob(
 				}
 
 				if err := RemovePluginIfNeeded(manager, job.OriginalIdentifier, response); err != nil {
-					log.Error("failed to remove uninstalled plugin", "error", err)
+					log.Error("failed to remove uninstalled plugin", "error_class", "remove")
 				}
 			}
 
+			events.class = "none"
 			SetTaskStatusForOnePlugin(taskIDs, job.NewIdentifier, models.InstallTaskStatusSuccess, "upgraded")
 		}
 	})
 	if err != nil {
+		events.class = "runtime_stream"
 		SetTaskStatusForOnePlugin(taskIDs, job.NewIdentifier, models.InstallTaskStatusFailed, err.Error())
 	}
 
@@ -196,17 +213,20 @@ func resolveNewDeclaration(
 	return fetch(identifier, runtimeType)
 }
 
-func SaveInstallationForTenantsToDB(
-	tenants []string,
+func saveInstallations(
+	refs []InstallTaskRef,
+	events *installAudit,
 	job PluginInstallJob,
 	runtimeType plugin_entities.PluginRuntimeType,
 	source string,
 ) error {
-	for _, tenantID := range tenants {
-		if err := SaveInstallationForTenantToDB(tenantID, job, runtimeType, source); err != nil {
+	for i, ref := range refs {
+		if err := SaveInstallationForTenantToDB(ref.TenantID, job, runtimeType, source); err != nil {
+			events.persistFailed(i)
 			return err
 		}
 	}
+	events.class = "none"
 	return nil
 }
 

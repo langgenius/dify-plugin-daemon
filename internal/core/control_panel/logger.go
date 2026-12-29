@@ -21,7 +21,7 @@ func (l *StandardLogger) OnLocalRuntimeReady(runtime *local_runtime.LocalPluginR
 }
 
 func (l *StandardLogger) OnLocalRuntimeStartFailed(pluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier, err error) {
-	log.Error("local runtime start failed", "plugin", pluginUniqueIdentifier, "error", err)
+	log.Error("local runtime start failed", "plugin", pluginUniqueIdentifier, "error_class", "runtime_start")
 }
 
 func (l *StandardLogger) OnLocalRuntimeStop(runtime *local_runtime.LocalPluginRuntime) {
@@ -58,7 +58,7 @@ func (l *StandardLogger) OnLocalRuntimeInstanceLog(
 	}
 	identity, _ := runtime.Identity()
 
-	loggerFunc("plugin instance log", "plugin", identity, "instance", instanceID, "message", event.Message)
+	loggerFunc("plugin instance log", "plugin", identity, "instance", instanceID, "plugin_log_timestamp", event.Timestamp)
 }
 
 func (l *StandardLogger) OnDebuggingRuntimeConnected(runtime *debugging_runtime.RemotePluginRuntime) {
