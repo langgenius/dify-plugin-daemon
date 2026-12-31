@@ -27,6 +27,15 @@ const (
 	PLUGIN_TAG_RAG           PluginTag = "rag"
 	PLUGIN_TAG_OTHER         PluginTag = "other"
 	PLUGIN_TAG_TRIGGER       PluginTag = "trigger"
+
+	PLUGIN_TAG_LLM            PluginTag = "llm"
+	PLUGIN_TAG_MODEL_PROVIDER PluginTag = "model_provider"
+	PLUGIN_TAG_AUDIO          PluginTag = "audio"
+	PLUGIN_TAG_DOCUMENT       PluginTag = "document"
+	PLUGIN_TAG_DEVTOOLS       PluginTag = "devtools"
+	PLUGIN_TAG_DATABASE       PluginTag = "database"
+	PLUGIN_TAG_SECURITY       PluginTag = "security"
+	PLUGIN_TAG_TRANSLATION    PluginTag = "translation"
 )
 
 func isPluginTag(fl validator.FieldLevel) bool {
@@ -56,6 +65,27 @@ func isPluginTag(fl validator.FieldLevel) bool {
 	return false
 }
 
+// IsManifestOnly identifies Marketplace tags that are not provider labels.
+func (tag PluginTag) IsManifestOnly() bool {
+	switch tag {
+	case PLUGIN_TAG_LLM,
+		PLUGIN_TAG_MODEL_PROVIDER,
+		PLUGIN_TAG_AUDIO,
+		PLUGIN_TAG_DOCUMENT,
+		PLUGIN_TAG_DEVTOOLS,
+		PLUGIN_TAG_DATABASE,
+		PLUGIN_TAG_SECURITY,
+		PLUGIN_TAG_TRANSLATION:
+		return true
+	}
+	return false
+}
+
+func isPluginManifestTag(fl validator.FieldLevel) bool {
+	return isPluginTag(fl) || PluginTag(fl.Field().String()).IsManifestOnly()
+}
+
 func init() {
+	validators.GlobalEntitiesValidator.RegisterValidation("plugin_manifest_tag", isPluginManifestTag)
 	validators.GlobalEntitiesValidator.RegisterValidation("plugin_tag", isPluginTag)
 }

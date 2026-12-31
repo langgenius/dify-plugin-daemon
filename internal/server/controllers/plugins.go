@@ -298,7 +298,7 @@ type listPluginsByCategoryRequest struct {
 	Page     int                            `form:"page" validate:"required,min=1"`
 	PageSize int                            `form:"page_size" validate:"required,min=1,max=256"`
 	Query    string                         `form:"query" validate:"omitempty,max=256"`
-	Tags     []manifest_entities.PluginTag  `form:"tags" validate:"omitempty,max=128,dive,plugin_tag"`
+	Tags     []manifest_entities.PluginTag  `form:"tags" validate:"omitempty,max=128,dive,plugin_manifest_tag"`
 	Language string                         `form:"language" validate:"omitempty,oneof=en_US zh_Hans ja_JP pt_BR fr_FR"`
 }
 

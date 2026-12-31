@@ -7,6 +7,7 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/constants"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/manifest_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/parser"
+	"github.com/stretchr/testify/require"
 )
 
 func preparePluginDeclaration() PluginDeclaration {
@@ -109,6 +110,54 @@ func TestPluginDeclarationFullTest(t *testing.T) {
 		t.Errorf("storage permission is nil")
 		return
 	}
+}
+
+func TestPluginDeclarationMarketplaceTags(t *testing.T) {
+	declaration := preparePluginDeclaration()
+	declaration.Tool = &ToolProviderDeclaration{Identity: ToolProviderIdentity{
+		Author: declaration.Author, Name: declaration.Name, Icon: declaration.Icon, Label: declaration.Label,
+	}}
+	for _, tag := range []manifest_entities.PluginTag{
+		"llm", "model_provider", "audio", "document", "devtools", "database", "security", "translation",
+		"agent", "trigger",
+	} {
+		t.Run(string(tag), func(t *testing.T) {
+			declaration.Tags = []manifest_entities.PluginTag{"search", tag, "medical"}
+			got, err := UnmarshalPluginDeclarationFromJSON(parser.MarshalJsonBytes(declaration))
+			require.NoError(t, err)
+			require.Equal(t, declaration.Tags, got.Tags)
+			require.Equal(t, []manifest_entities.PluginTag{"search", "medical"}, got.Tool.Identity.Tags)
+		})
+	}
+
+	declaration.Tags = []manifest_entities.PluginTag{"devtools"}
+	declaration.Tool.Identity.Tags = []manifest_entities.PluginTag{"devtools"}
+	_, err := UnmarshalPluginDeclarationFromJSON(parser.MarshalJsonBytes(declaration))
+	require.ErrorContains(t, err, "Tool.Identity.Tags")
+
+	declaration.Tool.Identity.Tags = []manifest_entities.PluginTag{"search"}
+	declaration.Tags = []manifest_entities.PluginTag{"unknown"}
+	_, err = UnmarshalPluginDeclarationFromJSON(parser.MarshalJsonBytes(declaration))
+	require.Error(t, err)
+}
+
+func TestPluginDeclarationProviderTagDefaults(t *testing.T) {
+	declaration := preparePluginDeclaration()
+	declaration.Tags = []manifest_entities.PluginTag{"devtools"}
+	declaration.Tool = &ToolProviderDeclaration{}
+	declaration.FillInDefaultValues()
+	require.Empty(t, declaration.Tool.Identity.Tags)
+
+	declaration.Tool.Identity.Tags = []manifest_entities.PluginTag{"search"}
+	declaration.FillInDefaultValues()
+	require.Equal(t, []manifest_entities.PluginTag{"search"}, declaration.Tool.Identity.Tags)
+
+	declaration.Tool = nil
+	declaration.Trigger = &TriggerProviderDeclaration{}
+	declaration.Tags = []manifest_entities.PluginTag{"document", "trigger"}
+	declaration.FillInDefaultValues()
+	require.Equal(t, []manifest_entities.PluginTag{"trigger"}, declaration.Trigger.Identity.Tags)
+	require.Equal(t, []manifest_entities.PluginTag{"document", "trigger"}, declaration.Tags)
 }
 
 func TestPluginDeclarationIncorrectVersion(t *testing.T) {
