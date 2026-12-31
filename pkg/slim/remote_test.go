@@ -279,3 +279,36 @@ func TestRunRemote_DaemonError(t *testing.T) {
 		t.Errorf("Code = %q; want %q", se.Code, ErrDaemon)
 	}
 }
+
+func TestRunRemote_LargeSSEFrame(t *testing.T) {
+	big := strings.Repeat("x", 100*1024)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		b, _ := json.Marshal(map[string]any{"result": big})
+		fmt.Fprintf(w, "data: %s\n\n", b)
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	out := NewOutputWriter(&buf)
+	remote := &RemoteConfig{DaemonAddr: srv.URL, DaemonKey: "key"}
+	ctx := &InvokeContext{
+		PluginID: "plugin",
+		Action:   "invoke_tool",
+		Request: RequestMeta{
+			TenantID: "t1",
+			Data:     json.RawMessage(`{}`),
+		},
+	}
+
+	if err := RunRemote(ctx, remote, out); err != nil {
+		t.Fatalf("RunRemote() error: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("got %d output lines; want 2 (chunk + done)", len(lines))
+	}
+}
