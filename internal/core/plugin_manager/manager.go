@@ -3,6 +3,8 @@ package plugin_manager
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -165,7 +167,7 @@ func (p *PluginManager) Launch(configuration *app.Config) {
 		}
 	} else {
 		if err := cache.InitRedisClient(
-			fmt.Sprintf("%s:%d", configuration.RedisHost, configuration.RedisPort),
+			net.JoinHostPort(configuration.RedisHost, strconv.Itoa(int(configuration.RedisPort))),
 			creds,
 			configuration.RedisUseSsl,
 			configuration.RedisDB,
