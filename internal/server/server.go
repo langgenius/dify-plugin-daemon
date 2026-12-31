@@ -137,14 +137,14 @@ func (app *App) Run(config *app.Config) {
 	// launch cluster
 	app.cluster.Launch()
 
-	// setup signal handler, for a graceful shutdown to cleanup resources like async tasks
-	tasks.SetupSignalHandler()
-	tasks.RegisterFinalizers(tasks.RecycleTasks)
-	tasks.RegisterFinalizers(cache.ReleaseAllLocks)
 	tasks.MonitorTimeoutTasks(app.cluster, config)
 
 	// start http server
-	app.server(config)
+	stopServer := app.server(config)
+
+	// setup signal handler, for a graceful shutdown to cleanup resources like async tasks
+	tasks.RegisterFinalizers(stopServer, tasks.RecycleTasks, cache.ReleaseAllLocks)
+	tasks.SetupSignalHandler()
 
 	// block
 	select {}
