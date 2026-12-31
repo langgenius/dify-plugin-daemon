@@ -196,7 +196,9 @@ func ReinstallPluginFromIdentifier(
 		})
 
 		return retStream, nil
-	}, ctx, 1800, nil)
+	}, ctx, 1800, func(int) exception.PluginDaemonError {
+		return exception.InternalServerError(errors.New("killed by timeout"))
+	}, nil)
 }
 
 /*

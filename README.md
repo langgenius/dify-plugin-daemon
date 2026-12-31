@@ -110,6 +110,17 @@ daemon supports a global Redis prefix via `REDIS_KEY_PREFIX`.
 - Changing the prefix changes the active namespace; existing cache and coordination
   data under the old prefix is not migrated automatically
 
+### Plugin execution timeout
+
+If an Agent node reports `plugin execution exceeded PLUGIN_MAX_EXECUTION_TIMEOUT (600s)`,
+check `PLUGIN_MAX_EXECUTION_TIMEOUT` on the daemon. The default is 600 seconds.
+All iterations of one strategy run share that time, including model and tool
+calls. Receiving another chunk does not restart the timer.
+
+An error with `phase=first_response`, `phase=read_idle` or `phase=total` and
+`timeout_ms` points to a [backwards LLM invocation](docs/backwards-llm-timeouts.md).
+Those settings are in milliseconds and apply to one model call.
+
 ### Endpoint disconnect policy
 
 When an HTTP client disconnects, `cancel` stops the endpoint session and `continue` lets it run within the existing execution deadline.

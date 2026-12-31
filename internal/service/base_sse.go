@@ -22,6 +22,16 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/stream"
 )
 
+// Keep the invocation error envelope recognized by existing Dify API clients.
+func pluginExecutionTimeout(seconds int) exception.PluginDaemonError {
+	log.Warn("plugin execution timed out", "timeout_seconds", seconds)
+	return exception.InvokePluginError(&plugin_entities.ErrorResponse{
+		ErrorType: "PluginExecutionTimeoutError",
+		Message:   fmt.Sprintf("plugin execution exceeded PLUGIN_MAX_EXECUTION_TIMEOUT (%ds)", seconds),
+		Args:      map[string]any{"timeout_seconds": seconds},
+	})
+}
+
 func sseErrorResponse(err error, fallback func(error) exception.PluginDaemonError) *entities.Response {
 	var oversized *serverless_runtime.ServerlessPayloadTooLargeError
 	if !errors.As(err, &oversized) {
@@ -60,6 +70,7 @@ func baseSSEService[R any](
 	generator func() (*stream.Stream[R], error),
 	ctx *gin.Context,
 	max_timeout_seconds int,
+	onTimeout func(int) exception.PluginDaemonError,
 	onCompletion func(status string, duration float64),
 ) {
 	startTime := time.Now()
@@ -139,7 +150,7 @@ func baseSSEService[R any](
 	case <-done:
 		return
 	case <-timer.C:
-		writeData(exception.InternalServerError(errors.New("killed by timeout")).ToResponse())
+		writeData(onTimeout(max_timeout_seconds).ToResponse())
 		duration := time.Since(startTime).Seconds()
 		if onCompletion != nil {
 			onCompletion("timeout", duration)
@@ -200,6 +211,7 @@ func baseSSEWithSession[T any, R any](
 		},
 		ctx,
 		max_timeout_seconds,
+		pluginExecutionTimeout,
 		func(status string, duration float64) {
 			pluginID, runtimeType := getPluginMetricLabels(session)
 
