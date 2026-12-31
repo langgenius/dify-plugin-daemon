@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,12 +140,16 @@ func TestAcceptConnection(t *testing.T) {
 		server.Launch()
 	}()
 
+	// onConnected runs on the server's goroutine, the checks below run on the test's
+	var connectionLock sync.Mutex
 	gotConnection := false
 	var connectionErr error
 
 	server.AddNotifier(&TestPluginRuntimeNotifier{
 		onConnected: func(runtime *RemotePluginRuntime) error {
 			config := runtime.Configuration()
+
+			connectionLock.Lock()
 			if config.Name != "ci_test" {
 				connectionErr = errors.New("plugin name not matched")
 			}
@@ -154,6 +159,7 @@ func TestAcceptConnection(t *testing.T) {
 			}
 
 			gotConnection = true
+			connectionLock.Unlock()
 			runtime.Stop()
 
 			return nil
@@ -273,6 +279,8 @@ func TestAcceptConnection(t *testing.T) {
 	case <-closedChan:
 		// success
 
+		connectionLock.Lock()
+		defer connectionLock.Unlock()
 		if !gotConnection {
 			t.Errorf("failed to accept connection: %s", msg)
 			return

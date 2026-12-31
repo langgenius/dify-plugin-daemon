@@ -35,7 +35,13 @@ func (r *RemotePluginServer) Stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	err := r.server.engine.Stop(ctx)
+	engine, booted := r.server.bootedEngine()
+	if !booted {
+		// the engine is not running yet, OnBoot shuts it down when it starts
+		return nil
+	}
+
+	err := engine.Stop(ctx)
 	if err == gnet_errors.ErrEmptyEngine || err == gnet_errors.ErrEngineInShutdown {
 		return nil
 	}
@@ -45,6 +51,18 @@ func (r *RemotePluginServer) Stop() error {
 	}
 
 	return nil
+}
+
+// bootedEngine returns the engine once OnBoot has run. If it has not, it marks
+// the server so that OnBoot shuts the engine down as soon as it starts.
+func (s *DifyServer) bootedEngine() (gnet.Engine, bool) {
+	s.engineLock.Lock()
+	defer s.engineLock.Unlock()
+
+	if !s.booted {
+		s.stopRequested = true
+	}
+	return s.engine, s.booted
 }
 
 // Launch starts the server

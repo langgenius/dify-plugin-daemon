@@ -19,7 +19,12 @@ import (
 type DifyServer struct {
 	gnet.BuiltinEventEngine
 
-	engine gnet.Engine
+	// engineLock guards engine, booted and stopRequested. OnBoot runs on the
+	// gnet event loop, Stop runs on the caller's goroutine.
+	engineLock    sync.Mutex
+	engine        gnet.Engine
+	booted        bool
+	stopRequested bool
 
 	mediaManager *media_transport.MediaBucket
 
@@ -44,7 +49,16 @@ type DifyServer struct {
 }
 
 func (s *DifyServer) OnBoot(c gnet.Engine) (action gnet.Action) {
+	s.engineLock.Lock()
+	defer s.engineLock.Unlock()
+
 	s.engine = c
+	s.booted = true
+
+	// a Stop that arrived before the engine booted could not stop it
+	if s.stopRequested {
+		return gnet.Shutdown
+	}
 	return gnet.None
 }
 
