@@ -1,13 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
 
 	"github.com/langgenius/dify-plugin-daemon/cmd/commandline/bundle"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/bundle_entities"
-	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 	"github.com/spf13/cobra"
 )
 
@@ -43,15 +43,15 @@ var (
 		Short: "Append a github dependency",
 		Long:  "Append a github dependency to the specified bundle",
 		Args:  cobra.ExactArgs(1),
-		Run: func(c *cobra.Command, args []string) {
+		RunE: func(c *cobra.Command, args []string) error {
 			bundlePath := args[0]
 			repoPattern := c.Flag("repo_pattern").Value.String()
 			githubPattern, err := bundle_entities.NewGithubRepoPattern(repoPattern)
 			if err != nil {
-				log.Error("invalid github repo pattern", "error", err)
-				return
+				return err
 			}
 			bundle.AddGithubDependency(bundlePath, githubPattern)
+			return nil
 		},
 	}
 
@@ -60,15 +60,15 @@ var (
 		Short: "Append a marketplace dependency",
 		Long:  "Append a marketplace dependency to the specified bundle",
 		Args:  cobra.ExactArgs(1),
-		Run: func(c *cobra.Command, args []string) {
+		RunE: func(c *cobra.Command, args []string) error {
 			bundlePath := args[0]
 			marketplacePatternString := c.Flag("marketplace_pattern").Value.String()
 			marketplacePattern, err := bundle_entities.NewMarketplacePattern(marketplacePatternString)
 			if err != nil {
-				log.Error("invalid marketplace pattern", "error", err)
-				return
+				return err
 			}
 			bundle.AddMarketplaceDependency(bundlePath, marketplacePattern)
+			return nil
 		},
 	}
 
@@ -100,15 +100,15 @@ var (
 		Short: "Remove a dependency",
 		Long:  "Remove a dependency from the specified bundle",
 		Args:  cobra.ExactArgs(1),
-		Run: func(c *cobra.Command, args []string) {
+		RunE: func(c *cobra.Command, args []string) error {
 			bundlePath := args[0]
 			index := c.Flag("index").Value.String()
 			indexInt, err := strconv.Atoi(index)
 			if err != nil {
-				log.Error("invalid index", "error", err)
-				return
+				return fmt.Errorf("invalid index: %w", err)
 			}
 			bundle.RemoveDependency(bundlePath, indexInt)
+			return nil
 		},
 	}
 
@@ -129,7 +129,7 @@ var (
 		Short: "Package the bundle",
 		Long:  "Package the specified bundle",
 		Args:  cobra.ExactArgs(1),
-		Run: func(c *cobra.Command, args []string) {
+		RunE: func(c *cobra.Command, args []string) error {
 			bundlePath := args[0]
 			// using filename of input_path as output_path if not specified
 			outputPath := ""
@@ -139,13 +139,13 @@ var (
 			} else {
 				base := filepath.Base(bundlePath)
 				if base == "." || base == "/" {
-					fmt.Println("Error: invalid input path, you should specify the path outside of bundle directory")
-					return
+					return errors.New("invalid input path, specify --output_path or run from outside the bundle directory")
 				}
 				outputPath = base + ".difybndl"
 			}
 
 			bundle.PackageBundle(bundlePath, outputPath)
+			return nil
 		},
 	}
 )

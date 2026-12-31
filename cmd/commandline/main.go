@@ -79,5 +79,7 @@ func initConfig() {
 }
 
 func main() {
-	rootCommand.Execute()
+	if err := rootCommand.Execute(); err != nil {
+		os.Exit(1)
+	}
 }
