@@ -1,6 +1,10 @@
 package parser
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 func SnakeToCamel(s string) string {
 	s = strings.ReplaceAll(s, "-", "_")
@@ -8,7 +12,11 @@ func SnakeToCamel(s string) string {
 
 	words := strings.Split(s, "_")
 	for i, word := range words {
-		words[i] = strings.ToUpper(word[:1]) + word[1:]
+		if word == "" {
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(word)
+		words[i] = string(unicode.ToUpper(r)) + word[size:]
 	}
 	return strings.Join(words, "")
 }
