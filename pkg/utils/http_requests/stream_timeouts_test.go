@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -217,6 +218,35 @@ func TestStreamTimeoutsParentCancellationAndConsumerClose(t *testing.T) {
 			case <-cancelled:
 			case <-time.After(time.Second):
 				t.Fatal("upstream request was not cancelled")
+			}
+		})
+	}
+}
+
+func TestStreamFullQueueReleasesWriterOnTimeout(t *testing.T) {
+	routine.InitPool(16)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat(`{"chunk":1}`+"\n", 1025))
+	}))
+	defer server.Close()
+
+	for _, watchdog := range []bool{false, true} {
+		t.Run(fmt.Sprintf("watchdog=%v", watchdog), func(t *testing.T) {
+			options := []HttpOptions{HttpReadTimeout(250)}
+			if watchdog {
+				options = append(options, HttpStreamTimeouts(StreamTimeouts{
+					FirstResponse: time.Second, ReadIdle: 250 * time.Millisecond, Total: 2 * time.Second,
+				}))
+			}
+			response, err := RequestAndParseStream[map[string]int](server.Client(), server.URL, http.MethodGet, options...)
+			require.NoError(t, err)
+			defer response.Close()
+			require.Eventually(t, response.IsClosed, 2*time.Second, time.Millisecond)
+			count, err := readTimeoutTestStream(response)
+			require.Equal(t, 1024, count)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			if watchdog {
+				requireTimeoutPhase(t, err, StreamTimeoutReadIdle)
 			}
 		})
 	}

@@ -7,9 +7,7 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/internal/core/dify_invocation"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/model_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/tool_entities"
-	routinepkg "github.com/langgenius/dify-plugin-daemon/pkg/routine"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/http_requests"
-	"github.com/langgenius/dify-plugin-daemon/pkg/utils/routine"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/stream"
 	"github.com/langgenius/dify-plugin-daemon/pkg/validators"
 )
@@ -65,55 +63,20 @@ func StreamResponse[T any](i *RealBackwardsInvocation, method string, path strin
 		http_requests.HttpMaxChunkSize(i.responseMaxBufferSize),
 	)
 
-	response, err := http_requests.RequestAndParseStream[BaseBackwardsInvocationResponse[T]](
-		i.client,
-		i.difyPath(path),
-		method,
-		options...,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	newResponse := stream.NewStream[T](1024)
-	newResponse.OnClose(func() {
-		response.Close()
-	})
-	routine.Submit(routinepkg.Labels{
-		routinepkg.RoutineLabelKeyModule: "dify_invocation",
-		routinepkg.RoutineLabelKeyMethod: "StreamResponse",
-	}, func() {
-		defer newResponse.Close()
-		for response.Next() {
-			t, err := response.Read()
-			if err != nil {
-				newResponse.WriteError(err)
-				break
+	// Validate each frame before enqueueing it so the HTTP reader and the
+	// caller share one bounded queue and one cancellation path. The
+	// JSON parser already validates nested structs in the envelope.
+	return http_requests.RequestAndMapStream(i.client, i.difyPath(path), method,
+		func(frame BaseBackwardsInvocationResponse[T]) (T, error) {
+			var zero T
+			if frame.Error != "" {
+				return zero, fmt.Errorf("request failed: %s", frame.Error)
 			}
-
-			if t.Error != "" {
-				newResponse.WriteError(fmt.Errorf("request failed: %s", t.Error))
-				break
+			if frame.Data == nil {
+				return zero, fmt.Errorf("data is nil")
 			}
-
-			if t.Data == nil {
-				newResponse.WriteError(fmt.Errorf("data is nil"))
-				break
-			}
-
-			// check if t.Data is a map[string]any, skip validation if it is
-			if reflect.TypeOf(*t.Data).Kind() != reflect.Map {
-				if err := validators.GlobalEntitiesValidator.Struct(t.Data); err != nil {
-					newResponse.WriteError(fmt.Errorf("validate request failed: %s", err.Error()))
-					break
-				}
-			}
-
-			newResponse.Write(*t.Data)
-		}
-	})
-
-	return newResponse, nil
+			return *frame.Data, nil
+		}, options...)
 }
 
 func (i *RealBackwardsInvocation) InvokeLLM(payload *dify_invocation.InvokeLLMRequest) (*stream.Stream[model_entities.LLMResultChunk], error) {

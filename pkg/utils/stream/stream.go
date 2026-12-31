@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -172,29 +173,49 @@ func (r *Stream[T]) Write(data T) error {
 	return nil
 }
 
-// WriteBlocking writes data to the stream,
-// blocks if the buffer is full until space becomes available
+// WriteBlocking waits for space in a full stream.
 func (r *Stream[T]) WriteBlocking(data T) {
-	if atomic.LoadInt32(&r.closed) != streamStateOpen {
-		return
+	_ = r.WriteBlockingContext(context.Background(), data)
+}
+
+// WriteBlockingContext waits for space, stream closure or cancellation.
+// A cancelled writer leaves queued data and other writers intact.
+func (r *Stream[T]) WriteBlockingContext(ctx context.Context, data T) error {
+	if r.IsClosed() {
+		return nil
 	}
 
 	r.l.Lock()
-
-	// Wait until there's space in the queue or the stream is closed
-	for r.q.Len() >= r.max && atomic.LoadInt32(&r.closed) == streamStateOpen {
+	if r.q.Len() >= r.max && ctx.Done() != nil {
+		// Take the condition lock so cancellation cannot race past Wait.
+		stop := context.AfterFunc(ctx, func() {
+			r.l.Lock()
+			r.writeCond.Broadcast()
+			r.l.Unlock()
+		})
+		defer stop()
+	}
+	for r.q.Len() >= r.max && !r.IsClosed() && ctx.Err() == nil {
 		r.writeCond.Wait()
 	}
-
-	// Check if the stream was closed while waiting
-	if atomic.LoadInt32(&r.closed) != streamStateOpen {
+	if ctx.Err() != nil {
+		// Read may have signalled this writer before the cancellation
+		// callback ran. Pass the available slot to another writer.
+		if r.q.Len() < r.max {
+			r.writeCond.Signal()
+		}
 		r.l.Unlock()
-		return
+		return context.Cause(ctx)
+	}
+	if r.IsClosed() {
+		r.l.Unlock()
+		return nil
 	}
 
 	r.q.PushBack(data)
 	r.l.Unlock()
 	r.signal()
+	return nil
 }
 
 // Close closes the stream

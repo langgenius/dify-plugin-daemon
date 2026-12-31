@@ -1,6 +1,7 @@
 package http_requests
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -77,6 +78,14 @@ func PatchAndParse[T any](client *http.Client, url string, options ...HttpOption
 }
 
 func RequestAndParseStream[T any](client *http.Client, url string, method string, options ...HttpOptions) (*stream.Stream[T], error) {
+	return RequestAndMapStream(client, url, method, func(t T) (T, error) { return t, nil }, options...)
+}
+
+// RequestAndMapStream decodes and transforms each frame before passing it
+// to the consumer. A mapping error terminates the stream after queued frames.
+func RequestAndMapStream[Frame, T any](
+	client *http.Client, url, method string, mapFrame func(Frame) (T, error), options ...HttpOptions,
+) (*stream.Stream[T], error) {
 	var watchdog *streamWatchdog
 	var limits *StreamTimeouts
 	ctx := context.Background()
@@ -96,7 +105,8 @@ func RequestAndParseStream[T any](client *http.Client, url string, method string
 		if err != nil {
 			return nil, err
 		}
-		options = append(options, HttpContext(watchdog.ctx))
+		ctx = watchdog.ctx
+		options = append(options, HttpContext(ctx))
 	}
 	resp, err := Request(client, url, method, options...)
 	if err != nil {
@@ -136,8 +146,12 @@ func RequestAndParseStream[T any](client *http.Client, url string, method string
 		}
 	}
 	var legacyTimer *time.Timer
+	var cancelWrite context.CancelCauseFunc
 	if watchdog == nil {
+		// Closing the body alone cannot wake a writer waiting for queue space.
+		ctx, cancelWrite = context.WithCancelCause(ctx)
 		legacyTimer = time.AfterFunc(time.Millisecond*time.Duration(readTimeout), func() {
+			cancelWrite(context.DeadlineExceeded)
 			resp.Body.Close()
 		})
 	}
@@ -147,6 +161,7 @@ func RequestAndParseStream[T any](client *http.Client, url string, method string
 		}
 		if legacyTimer != nil {
 			legacyTimer.Stop()
+			cancelWrite(nil)
 		}
 		resp.Body.Close()
 	})
@@ -154,7 +169,7 @@ func RequestAndParseStream[T any](client *http.Client, url string, method string
 	// Common data processor function to reduce code duplication
 	processData := func(data []byte) error {
 		// unmarshal
-		t, err := parser.UnmarshalJsonBytes[T](data)
+		frame, err := parser.UnmarshalJsonBytes[Frame](data)
 		if err != nil {
 			if raiseErrorWhenStreamDataNotMatch {
 				return err
@@ -169,8 +184,13 @@ func RequestAndParseStream[T any](client *http.Client, url string, method string
 				return err
 			}
 		}
-		ch.Write(t)
-		return nil
+		value, err := mapFrame(frame)
+		if err != nil {
+			// Preserve the application error without a framing error suffix.
+			ch.CloseWithError(err)
+			return err
+		}
+		return ch.WriteBlockingContext(ctx, value)
 	}
 
 	routine.Submit(routinepkg.Labels{
@@ -185,7 +205,9 @@ func RequestAndParseStream[T any](client *http.Client, url string, method string
 
 		var err error
 		if usingLengthPrefixed {
-			err = parser.LengthPrefixedChunking(reader, 0x0f, uint32(maxChunkSize), processData)
+			// Coalesce the short prefix and header reads above the activity
+			// reader so it still observes actual network reads.
+			err = parser.LengthPrefixedChunking(bufio.NewReader(reader), 0x0f, uint32(maxChunkSize), processData)
 		} else {
 			err = parser.LineBasedChunking(reader, int(maxChunkSize), func(data []byte) error {
 				if len(data) == 0 {
