@@ -10,10 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 
+	"github.com/langgenius/dify-plugin-daemon/internal/audit"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/access_types"
 	serverless "github.com/langgenius/dify-plugin-daemon/internal/core/serverless_connector"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities"
@@ -23,6 +23,7 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/parser"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/routine"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const serverlessErrorResponseLimit = 4 * 1024
@@ -120,50 +121,48 @@ func logServerlessResponseFailure(
 	responseBody []byte,
 	responseBodyErr error,
 ) {
-	details := serverlessRuntimeErrorDetails(response, responseBody)
+	awsID := audit.ID(response.Header.Get("x-amzn-RequestId"))
 	args := []any{
 		"session_id", sessionID,
 		"action", action,
 		"payload_size_bytes", payloadSize,
 		"status_code", response.StatusCode,
-		"lambda_request_id", details.RequestID,
-		"aws_request_id", details.RequestID,
-		"lambda_error_type", details.ErrorType,
-		"content_type", response.Header.Get("Content-Type"),
+		"lambda_request_id", awsID,
+		"aws_request_id", awsID,
+		"error_class", "runtime_response",
 		"content_length", response.ContentLength,
 		"response_body_size_bytes", len(responseBody),
 	}
 	if responseBodyErr != nil {
-		args = append(args, "response_body_error", responseBodyErr)
+		args = append(args, "response_body_error", "read_failed")
 	}
 	log.Error(message, args...)
 }
 
 func logServerlessPluginEvent(
 	sessionID string,
-	awsRequestID string,
 	action access_types.PluginAccessAction,
-	lambdaName string,
+	dispatch *lambdaDispatch,
 	event plugin_entities.PluginLogEvent,
 ) {
 	args := []any{
 		"session_id", sessionID,
-		"aws_request_id", awsRequestID,
+		"aws_request_id", dispatch.awsID,
 		"action", action,
-		"lambda_name", lambdaName,
-		"plugin_log_level", event.Level,
+		"invocation_id", dispatch.invocationID,
+		"attempt_id", dispatch.attemptID,
+		"target_sha256", dispatch.target,
 		"plugin_log_timestamp", event.Timestamp,
-		"message", event.Message,
 	}
 	switch strings.ToLower(event.Level) {
 	case "debug":
-		log.Debug("serverless plugin log", args...)
+		log.DebugContext(dispatch.op.Context, "serverless plugin log", args...)
 	case "warn", "warning":
-		log.Warn("serverless plugin log", args...)
+		log.WarnContext(dispatch.op.Context, "serverless plugin log", args...)
 	case "error", "fatal", "critical":
-		log.Error("serverless plugin log", args...)
+		log.ErrorContext(dispatch.op.Context, "serverless plugin log", args...)
 	default:
-		log.Info("serverless plugin log", args...)
+		log.InfoContext(dispatch.op.Context, "serverless plugin log", args...)
 	}
 }
 
@@ -190,6 +189,8 @@ func shouldRetryStatusCode(statusCode int) bool {
 	return statusCode == 502
 }
 
+type dispatchKey struct{}
+
 // invokeServerlessWithRetry invokes the serverless endpoint with retry logic
 // It will retry up to MaxRetryTimes attempts on 502 errors with exponential backoff
 // Backoff duration is capped at 30 seconds to prevent unreasonable wait times
@@ -200,6 +201,18 @@ func (r *ServerlessPluginRuntime) invokeServerlessWithRetry(
 	data []byte,
 	action access_types.PluginAccessAction,
 ) (*http.Response, error) {
+	dispatch, ok := ctx.Value(dispatchKey{}).(*lambdaDispatch)
+	if !ok {
+		dispatch = newDispatch(ctx, sessionId, action, url)
+		ctx = dispatch.op.Context
+		defer func() {
+			if dispatch.status >= 200 && dispatch.status < 300 {
+				dispatch.op.Finish("http_success", "none", dispatch.attributes()...)
+			} else {
+				dispatch.op.Finish("error", "http_request", dispatch.attributes()...)
+			}
+		}()
+	}
 	const maxBackoffDuration = 30 * time.Second
 
 	var lastErr error
@@ -226,17 +239,21 @@ func (r *ServerlessPluginRuntime) invokeServerlessWithRetry(
 			}
 		}
 
-		// Make HTTP request to serverless endpoint
+		dispatch.target = targetDigest(url)
+		attemptOp := dispatch.begin(ctx, attempt)
 		response, err := http_requests.Request(
 			r.Client, url, "POST",
 			http_requests.HttpHeader(map[string]string{
-				"Content-Type":           "application/json",
-				"Accept":                 "text/event-stream",
-				"Dify-Plugin-Session-ID": sessionId,
+				"Content-Type":              "application/json",
+				"Accept":                    "text/event-stream",
+				"Dify-Plugin-Session-ID":    sessionId,
+				"Dify-Plugin-Attempt-ID":    dispatch.attemptID,
+				"Dify-Plugin-Invocation-ID": dispatch.invocationID,
 			}),
 			http_requests.HttpPayloadReader(io.NopCloser(bytes.NewReader(data))),
-			http_requests.HttpContext(ctx),
+			http_requests.HttpContext(attemptOp.Context),
 		)
+		dispatch.response(attemptOp, response, err)
 
 		if err != nil {
 			if ctx.Err() != nil {
@@ -245,11 +262,13 @@ func (r *ServerlessPluginRuntime) invokeServerlessWithRetry(
 			recordServerlessRuntimeFailure(action, 0, serverlessRuntimeFailureType(0))
 			log.Warn(
 				"serverless runtime HTTP request attempt failed",
+				"invocation_id", dispatch.invocationID,
+				"attempt_id", dispatch.attemptID,
 				"session_id", sessionId,
 				"attempt", attempt+1,
 				"max_attempts", maxRetries,
 				"payload_size_bytes", len(data),
-				"error", err,
+				"error_class", "transport",
 			)
 			lastErr = fmt.Errorf("attempt %d/%d failed: %w", attempt+1, maxRetries, err)
 			continue
@@ -274,10 +293,11 @@ func (r *ServerlessPluginRuntime) invokeServerlessWithRetry(
 				"max_attempts", maxRetries,
 				"payload_size_bytes", len(data),
 				"status_code", response.StatusCode,
-				"lambda_request_id", response.Header.Get("x-amzn-RequestId"),
-				"aws_request_id", response.Header.Get("x-amzn-RequestId"),
-				"lambda_error_type", response.Header.Get("x-amzn-ErrorType"),
-				"content_type", response.Header.Get("Content-Type"),
+				"lambda_request_id", dispatch.awsID,
+				"aws_request_id", dispatch.awsID,
+				"invocation_id", dispatch.invocationID,
+				"attempt_id", dispatch.attemptID,
+				"error_class", "http_status",
 				"content_length", response.ContentLength,
 			)
 			lastErr = fmt.Errorf("attempt %d/%d failed with status code: %d", attempt+1, maxRetries, statusCode)
@@ -310,8 +330,10 @@ func (r *ServerlessPluginRuntime) WriteContext(
 	action access_types.PluginAccessAction,
 	data []byte,
 ) error {
+	dispatch := newDispatch(ctx, sessionId, action, r.LambdaURL)
 	l, ok := r.listeners.Load(sessionId)
 	if !ok {
+		dispatch.op.Finish("error", "session_not_found")
 		return errors.New("session not found")
 	}
 	deleteListener := func() {
@@ -323,11 +345,13 @@ func (r *ServerlessPluginRuntime) WriteContext(
 	url, err := url.JoinPath(r.LambdaURL, "invoke")
 	if err != nil {
 		deleteListener()
+		dispatch.op.Finish("error", "invalid_target")
 		return errors.Join(err, errors.New("failed to join lambda url"))
 	}
 
 	if len(data) > r.MaxRequestBytes {
 		deleteListener()
+		dispatch.op.Finish("error", "payload_limit")
 		return &ServerlessPayloadTooLargeError{
 			Action:          action,
 			PayloadBytes:    len(data),
@@ -339,18 +363,18 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		routinepkg.RoutineLabelKeyModule:    "serverless_runtime",
 		routinepkg.RoutineLabelKeyMethod:    "Write",
 		routinepkg.RoutineLabelKeySessionID: sessionId,
-		routinepkg.RoutineLabelKeyLambdaURL: r.LambdaURL,
+		routinepkg.RoutineLabelKeyLambdaURL: targetDigest(url),
 	}, func() {
-		requestCtx := ctx
+		requestCtx := context.WithValue(dispatch.op.Context, dispatchKey{}, dispatch)
 		cancel := func() {}
 		if r.PluginMaxExecutionTimeout > 0 {
-			requestCtx, cancel = context.WithTimeout(ctx, time.Duration(r.PluginMaxExecutionTimeout)*time.Second)
+			requestCtx, cancel = context.WithTimeout(requestCtx, time.Duration(r.PluginMaxExecutionTimeout)*time.Second)
 		}
 		defer cancel()
 
 		sendEnd := true
-		var awsRequestID string
-		var failed bool
+		class := "none"
+		var failed, receivedEnd bool
 		var endData json.RawMessage
 		sendError := func(errorResponse plugin_entities.ErrorResponse) {
 			if !sendEnd {
@@ -358,6 +382,9 @@ func (r *ServerlessPluginRuntime) WriteContext(
 			}
 			sendEnd = false
 			failed = true
+			if class == "none" {
+				class = "runtime_response"
+			}
 			l.Send(plugin_entities.SessionMessage{
 				Type: plugin_entities.SESSION_MESSAGE_TYPE_ERROR,
 				Data: parser.MarshalJsonBytes(errorResponse),
@@ -366,15 +393,22 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		defer func() {
 			outcome := "completed"
 			switch {
-			case failed:
-				outcome = "error"
 			case requestCtx.Err() == context.DeadlineExceeded:
-				outcome = "timeout"
+				outcome, class = "timeout", "deadline_exceeded"
+			case failed:
+				// A plugin error may itself cause the consumer to close the request.
+				outcome = "error"
 			case requestCtx.Err() == context.Canceled:
-				outcome = "canceled"
+				outcome, class = "canceled", "canceled"
 			}
-			log.InfoContext(ctx, "serverless runtime invocation finished",
-				"session_id", sessionId, "aws_request_id", awsRequestID, "action", action, "outcome", outcome)
+			dispatch.op.Finish(outcome, class, append(dispatch.attributes(), attribute.String("stream_outcome", outcome), attribute.Bool("received_end", receivedEnd))...)
+			log.InfoContext(dispatch.op.Context, "serverless runtime invocation finished",
+				"session_id", sessionId,
+				"aws_request_id", dispatch.awsID,
+				"action", action,
+				"outcome", outcome,
+				"invocation_id", dispatch.invocationID,
+				"attempt_id", dispatch.attemptID)
 			deleteListener()
 			if sendEnd {
 				l.Send(plugin_entities.SessionMessage{
@@ -395,12 +429,13 @@ func (r *ServerlessPluginRuntime) WriteContext(
 					sendEnd = false
 					return
 				}
+				class = "activation"
 				log.Error(
 					"serverless runtime activation preflight failed",
 					"session_id", sessionId,
 					"action", action,
-					"lambda_name", r.LambdaName,
-					"error", err,
+					"lambda_name", audit.Unknown,
+					"error_class", "activation",
 				)
 				sendError(plugin_entities.ErrorResponse{
 					ErrorType: "PluginDaemonInnerError",
@@ -419,12 +454,16 @@ func (r *ServerlessPluginRuntime) WriteContext(
 				sendEnd = false
 				return
 			}
+			class = "transport"
+			if dispatch.status != 0 {
+				class = "http_status"
+			}
 			log.Error(
 				"serverless runtime invocation failed before receiving a response",
 				"session_id", sessionId,
 				"action", action,
 				"payload_size_bytes", len(data),
-				"error", err,
+				"error_class", class,
 			)
 			sendError(plugin_entities.ErrorResponse{
 				ErrorType: "PluginDaemonInnerError",
@@ -434,7 +473,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		}
 
 		defer response.Body.Close()
-		awsRequestID = response.Header.Get("x-amzn-RequestId")
+
 		logFailure := func(message string, responseBody []byte, responseBodyErr error) {
 			logServerlessResponseFailure(
 				message,
@@ -452,6 +491,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		}
 
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			class = "http_status"
 			responseBody, responseBodyErr := readServerlessResponseBody(response.Body)
 			sendRuntimeError(
 				"serverless runtime returned non-success HTTP response",
@@ -463,6 +503,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		}
 
 		if response.Header.Get("x-amzn-ErrorType") != "" {
+			class = "lambda_error"
 			responseBody, responseBodyErr := readServerlessResponseBody(response.Body)
 			sendRuntimeError(
 				"serverless runtime returned Lambda error headers with successful HTTP status",
@@ -478,7 +519,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		scanner.Buffer(make([]byte, r.RuntimeBufferSize), r.RuntimeMaxBufferSize)
 
 		hasSessionEvent := false
-		receivedEnd := false
+
 		for sendEnd && scanner.Scan() {
 			line := scanner.Bytes()
 
@@ -488,6 +529,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 
 			lambdaError := parseServerlessErrorResponse(line)
 			if lambdaError.ErrorType != "" {
+				class = "lambda_error"
 				sendRuntimeError(
 					"serverless runtime returned Lambda error payload with successful HTTP status",
 					line,
@@ -516,6 +558,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 					}
 					hasSessionEvent = true
 					if sessionMessage.Type == plugin_entities.SESSION_MESSAGE_TYPE_ERROR {
+						class = "plugin_response"
 						failed = true
 					}
 					if sessionMessage.Type == plugin_entities.SESSION_MESSAGE_TYPE_END {
@@ -538,7 +581,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 					})
 				},
 				func(logEvent plugin_entities.PluginLogEvent) {
-					logServerlessPluginEvent(sessionId, awsRequestID, action, r.LambdaName, logEvent)
+					logServerlessPluginEvent(sessionId, action, dispatch, logEvent)
 				},
 			)
 			if receivedEnd {
@@ -547,6 +590,7 @@ func (r *ServerlessPluginRuntime) WriteContext(
 		}
 
 		if err := scanner.Err(); err != nil {
+			class = "stream_read"
 			if ctx.Err() != nil {
 				sendEnd = false
 				return
@@ -586,9 +630,7 @@ func (r *ServerlessPluginRuntime) startActivationKeepalive(ctx context.Context, 
 		defer close(done)
 		defer func() {
 			if err := recover(); err != nil {
-				buf := make([]byte, 1024*1024)
-				n := runtime.Stack(buf, false)
-				log.Error("panic in serverless activation keepalive", "session_id", sessionID, "action", action, "lambda_name", r.LambdaName, "panic", err, "stack_trace", string(buf[:n]))
+				log.Error("panic in serverless activation keepalive", "session_id", sessionID, "action", action, "lambda_name", audit.Unknown, "error_class", "panic")
 			}
 		}()
 		ticker := time.NewTicker(r.ActivationKeepaliveInterval)
@@ -604,8 +646,8 @@ func (r *ServerlessPluginRuntime) startActivationKeepalive(ctx context.Context, 
 					"serverless runtime activation keepalive failed",
 					"session_id", sessionID,
 					"action", action,
-					"lambda_name", r.LambdaName,
-					"error", err,
+					"lambda_name", audit.Unknown,
+					"error_class", "activation",
 				)
 			}
 		}

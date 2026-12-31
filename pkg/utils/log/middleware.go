@@ -16,13 +16,17 @@ func TraceMiddleware() gin.HandlerFunc {
 
 		traceparent := c.GetHeader("traceparent")
 		traceID, spanID, ok := ParseTraceparent(traceparent)
+		flags := ""
 		if !ok {
 			traceID = GenerateTraceID()
 			spanID = GenerateSpanID()
+		} else {
+			flags = traceparent[len(traceparent)-2:]
 		}
 		ctx = WithTrace(ctx, TraceContext{
-			TraceID: traceID,
-			SpanID:  spanID,
+			TraceID:    traceID,
+			TraceFlags: flags,
+			SpanID:     spanID,
 		})
 
 		identity := Identity{
@@ -59,7 +63,6 @@ func LoggerMiddlewareWithConfig(config LoggerConfig) gin.HandlerFunc {
 
 		start := time.Now()
 		path := c.Request.URL.Path
-		query := c.Request.URL.RawQuery
 
 		c.Next()
 
@@ -67,10 +70,6 @@ func LoggerMiddlewareWithConfig(config LoggerConfig) gin.HandlerFunc {
 		status := c.Writer.Status()
 		method := c.Request.Method
 		clientIP := c.ClientIP()
-
-		if query != "" {
-			path = path + "?" + query
-		}
 
 		ctx := c.Request.Context()
 		level := slog.LevelInfo

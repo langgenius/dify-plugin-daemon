@@ -121,10 +121,18 @@ The daemon applies the first matching rule:
 3. `ENDPOINT_CANCEL_GET_SSE_ON_DISCONNECT` (default: `true`): cancel a `GET` request with no non-empty `Last-Event-ID` header when the endpoint responds with HTTP `200` and `Content-Type: text/event-stream`. Set it to `false` to disable this rule without affecting explicit overrides or declarations.
 4. Otherwise, continue the session. This includes `POST` webhooks and `POST` SSE requests unless an explicit rule applies.
 
+### Security audit logs
+
+The daemon writes security audit events as JSON to its regular log output, even when diagnostic logs use text format or the diagnostic log level is above `INFO`. Audit records cover instrumented plugin actions, Lambda dispatch and retry attempts, package uploads, install and upgrade tasks, and backwards invocations.
+
+Use `trace_id` and `span_id` to correlate audit records with OpenTelemetry spans when available. The event name is in `message`, and fields such as `stage`, `outcome`, `error_class`, and `duration_ms` are under `attributes`. For Lambda retries, group records by `invocation_id` and distinguish individual attempts by `attempt_id`. An attempt's HTTP success does not imply that the plugin stream completed successfully; check the dispatch record's `stream_outcome`.
+
+Audit records use allowlisted metadata rather than raw request or response payloads, package contents, or raw errors.
+
 ## HTTP Error Responses (unreleased)
 
 Responses produced by `InternalServerError` now use the fixed message `Internal Server Error` across invocation, management, and cluster forwarding APIs.
-The HTTP status, response code, error type, and JSON structure are preserved; original errors and stack traces remain in server logs.
+The HTTP status, response code, error type, and JSON structure are preserved. Diagnostic logs can retain original errors and stack traces, but some failures, such as serverless transport failures, are logged with an error class rather than the raw error.
 Clients must use status and error codes instead of matching internal exception text.
 
 Endpoint stream failures return a generic HTTP 500 before response headers are sent.

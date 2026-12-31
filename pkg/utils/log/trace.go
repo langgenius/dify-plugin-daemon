@@ -21,15 +21,15 @@ func ParseTraceparent(header string) (traceID, spanID string, ok bool) {
 	traceID = parts[1]
 	spanID = parts[2]
 
-	if version != "00" {
+	if version != "00" || len(parts[3]) != 2 || !isHex(parts[3]) {
 		return "", "", false
 	}
 
-	if len(traceID) != 32 || !isHex(traceID) {
+	if len(traceID) != 32 || traceID == "00000000000000000000000000000000" || !isHex(traceID) {
 		return "", "", false
 	}
 
-	if len(spanID) != 16 || !isHex(spanID) {
+	if len(spanID) != 16 || spanID == "0000000000000000" || !isHex(spanID) {
 		return "", "", false
 	}
 
@@ -67,9 +67,17 @@ func GetTraceparentHeader(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
-	tc, ok := TraceFromContext(ctx)
+	tc, ok := SpanTrace(ctx)
 	if !ok || tc.TraceID == "" {
 		return ""
 	}
-	return "00-" + tc.TraceID + "-" + tc.SpanID + "-01"
+	return tc.Traceparent()
+}
+
+func (tc TraceContext) Traceparent() string {
+	flags := tc.TraceFlags
+	if flags == "" {
+		flags = "01"
+	}
+	return "00-" + tc.TraceID + "-" + tc.SpanID + "-" + flags
 }

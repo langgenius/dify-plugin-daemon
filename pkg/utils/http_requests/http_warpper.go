@@ -159,7 +159,7 @@ func RequestAndParseStream[T any](client *http.Client, url string, method string
 			if raiseErrorWhenStreamDataNotMatch {
 				return err
 			} else {
-				log.Warn("stream data not match", "url", url, "data", string(data))
+				log.Warn("stream data not match", "error_class", "invalid_stream_data", "size", len(data))
 				return nil
 			}
 		}

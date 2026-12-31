@@ -26,6 +26,7 @@ type PreparedPackage struct {
 
 	signatureConfig      *decoder.ThirdPartySignatureVerificationConfig
 	packageSaved         bool
+	assetCleanupFailed   bool
 	packageExisted       bool
 	previousPackage      []byte
 	createdDeclarationID string
@@ -93,10 +94,10 @@ func lockPackageWrite(
 	return lock, func() {
 		cancel()
 		if err := <-renewal; err != nil {
-			log.Warn("failed to renew plugin package lock", "plugin", identifier.String(), "error", err)
+			log.Warn("failed to renew plugin package lock", "plugin", identifier.String(), "error_class", "package_lock")
 		}
 		if err := lock.Unlock(); err != nil {
-			log.Warn("failed to release plugin package lock", "plugin", identifier.String(), "error", err)
+			log.Warn("failed to release plugin package lock", "plugin", identifier.String(), "error_class", "package_lock")
 		}
 	}, nil
 }
@@ -113,6 +114,7 @@ func (p *PluginManager) PersistPackage(
 	declaration := prepared.Declaration
 	prepared.AssetIDs = nil
 	prepared.packageSaved = false
+	prepared.assetCleanupFailed = false
 	prepared.packageExisted = false
 	prepared.previousPackage = nil
 	prepared.createdDeclarationID = ""
@@ -246,16 +248,24 @@ func (p *PluginManager) SavePackage(
 	return p.PersistPackage(prepared)
 }
 
-func (p *PluginManager) RollbackPackage(prepared *PreparedPackage) {
+// HasPendingWrites reports leftovers known from the existing persistence path.
+func (prepared *PreparedPackage) HasPendingWrites() bool {
+	return prepared.packageSaved || prepared.assetCleanupFailed
+}
+
+// RollbackPackage returns true only when restoration actually ran to completion.
+func (p *PluginManager) RollbackPackage(prepared *PreparedPackage) bool {
 	if prepared.createdDeclarationID == "" || !prepared.packageSaved {
-		return
+		return false
 	}
 	if prepared.packageExisted && prepared.Declaration.Verified {
-		return
+		return false
 	}
 	if err := p.rollbackPreparedPackage(prepared); err != nil {
-		log.Warn("failed to roll back plugin package", "plugin", prepared.UniqueIdentifier.String(), "error", err)
+		log.Warn("failed to roll back plugin package", "plugin", prepared.UniqueIdentifier.String(), "error_class", "rollback")
+		return false
 	}
+	return !prepared.HasPendingWrites()
 }
 
 func (p *PluginManager) rollbackPreparedPackage(prepared *PreparedPackage) error {
@@ -323,7 +333,9 @@ func (p *PluginManager) restorePreviousPackage(prepared *PreparedPackage) error 
 
 func (p *PluginManager) deletePreparedAssets(prepared *PreparedPackage) {
 	for _, assetID := range prepared.AssetIDs {
-		_ = p.mediaBucket.Delete(assetID)
+		if err := p.mediaBucket.Delete(assetID); err != nil {
+			prepared.assetCleanupFailed = true
+		}
 	}
 }
 

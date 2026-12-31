@@ -84,7 +84,10 @@ func baseSSEService[R any](
 	pluginDaemonResponse, err := generator()
 
 	if err != nil {
-		writeData(sseErrorResponse(err, exception.InternalServerError))
+		writeData(sseErrorResponse(err, func(error) exception.PluginDaemonError {
+			// The generator may return an untrusted transport error containing a URL.
+			return exception.InternalServerError(errors.New("plugin dispatch failed"))
+		}))
 		duration := time.Since(startTime).Seconds()
 		if onCompletion != nil {
 			onCompletion("error", duration)

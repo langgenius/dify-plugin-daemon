@@ -28,7 +28,7 @@ func ParsePluginUniversalEvent(
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			errMsg := fmt.Sprintf("plugin event handler panic: %v", recovered)
-			log.Error("plugin event handler panic", "error", recovered, "event_payload", string(data))
+			log.Error("plugin event handler panic", "error_class", "panic")
 			if errorHandler != nil {
 				errorHandler(errMsg)
 			}
@@ -57,7 +57,7 @@ func ParsePluginUniversalEvent(
 				event.Data,
 			)
 			if err != nil {
-				log.Error("unmarshal json failed", "error", err)
+				log.Error("unmarshal json failed", "error_class", "invalid_plugin_log")
 				return
 			}
 
