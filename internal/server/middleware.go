@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/langgenius/dify-plugin-daemon/internal/core/session_manager"
 	"github.com/langgenius/dify-plugin-daemon/internal/db"
 	"github.com/langgenius/dify-plugin-daemon/internal/server/constants"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/exception"
@@ -27,6 +28,9 @@ func CheckingKey(key string) gin.HandlerFunc {
 			return
 		}
 
+		if id := c.GetHeader("x-amzn-RequestId"); key != "" && id != "" {
+			c.Request = c.Request.WithContext(session_manager.WithUpstreamAWSID(c.Request.Context(), id))
+		}
 		c.Next()
 	}
 }

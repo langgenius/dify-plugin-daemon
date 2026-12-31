@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -11,9 +12,11 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/internal/service"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/app"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/exception"
+	"github.com/langgenius/dify-plugin-daemon/pkg/entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/manifest_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/log"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 func GetAsset(c *gin.Context) {
@@ -35,76 +38,47 @@ func cleanupMultipartForm(c *gin.Context) {
 	// Middleware can replace the request, so net/http may not see its parsed form.
 	if form := c.Request.MultipartForm; form != nil {
 		if err := form.RemoveAll(); err != nil {
-			log.WarnContext(c.Request.Context(), "failed to remove multipart temporary files", "error", err)
+			log.WarnContext(c.Request.Context(), "failed to remove multipart temporary files", "error_class", "cleanup")
 		}
 	}
 }
 
 func UploadPlugin(app *app.Config) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		defer cleanupMultipartForm(c)
-
-		difyPkgFileHeader, err := c.FormFile("dify_pkg")
-		if err != nil {
-			c.JSON(http.StatusOK, exception.BadRequestError(err).ToResponse())
-			return
-		}
-
-		tenantId := c.Param("tenant_id")
-		if tenantId == "" {
-			c.JSON(http.StatusOK, exception.BadRequestError(errors.New("tenant ID is required")).ToResponse())
-			return
-		}
-
-		if difyPkgFileHeader.Size > app.MaxPluginPackageSize {
-			c.JSON(http.StatusOK, exception.BadRequestError(errors.New("file size exceeds the maximum limit")).ToResponse())
-			return
-		}
-
-		verifySignature := c.PostForm("verify_signature") == "true"
-
-		difyPkgFile, err := difyPkgFileHeader.Open()
-		if err != nil {
-			c.JSON(http.StatusOK, exception.BadRequestError(err).ToResponse())
-			return
-		}
-		defer difyPkgFile.Close()
-
-		c.JSON(http.StatusOK, service.UploadPluginPkg(app, c, tenantId, difyPkgFile, verifySignature))
-	}
+	return upload(app, "dify_pkg", app.MaxPluginPackageSize, service.UploadPluginPkg)
 }
 
 func UploadBundle(app *app.Config) gin.HandlerFunc {
+	return upload(app, "dify_bundle", app.MaxBundlePackageSize, service.UploadPluginBundle)
+}
+
+func upload(config *app.Config, field string, limit int64, process func(*app.Config, *gin.Context, string, multipart.File, bool) *entities.Response) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer cleanupMultipartForm(c)
-
-		difyBundleFileHeader, err := c.FormFile("dify_bundle")
+		header, err := c.FormFile(field)
 		if err != nil {
-			c.JSON(http.StatusOK, exception.BadRequestError(err).ToResponse())
+			managementJSON(c, exception.BadRequestError(err).ToResponse())
 			return
 		}
-
-		tenantId := c.Param("tenant_id")
-		if tenantId == "" {
-			c.JSON(http.StatusOK, exception.BadRequestError(errors.New("tenant ID is required")).ToResponse())
+		verify := c.PostForm("verify_signature") == "true"
+		if req, ok := c.Get(managementKey); ok {
+			req.(*managementRequest).op.Stage("received", attribute.Int64("size", header.Size), attribute.Bool("verify_signature_requested", verify))
+		}
+		tenant := c.Param("tenant_id")
+		if tenant == "" {
+			managementJSON(c, exception.BadRequestError(errors.New("tenant ID is required")).ToResponse())
 			return
 		}
-
-		if difyBundleFileHeader.Size > app.MaxBundlePackageSize {
-			c.JSON(http.StatusOK, exception.BadRequestError(errors.New("file size exceeds the maximum limit")).ToResponse())
+		if header.Size > limit {
+			managementJSON(c, exception.BadRequestError(errors.New("file size exceeds the maximum limit")).ToResponse())
 			return
 		}
-
-		verifySignature := c.PostForm("verify_signature") == "true"
-
-		difyBundleFile, err := difyBundleFileHeader.Open()
+		file, err := header.Open()
 		if err != nil {
-			c.JSON(http.StatusOK, exception.BadRequestError(err).ToResponse())
+			managementJSON(c, exception.BadRequestError(err).ToResponse())
 			return
 		}
-		defer difyBundleFile.Close()
-
-		c.JSON(http.StatusOK, service.UploadPluginBundle(app, c, tenantId, difyBundleFile, verifySignature))
+		defer file.Close()
+		managementJSON(c, process(config, c, tenant, file, verify))
 	}
 }
 
@@ -118,16 +92,16 @@ func UpgradePlugin(app *app.Config) gin.HandlerFunc {
 			Meta                           map[string]any                         `json:"meta" validate:"omitempty"`
 		}) {
 			if request.OriginalPluginUniqueIdentifier == request.NewPluginUniqueIdentifier {
-				c.JSON(http.StatusOK, exception.BadRequestError(errors.New("original and new plugin unique identifier are the same")).ToResponse())
+				managementJSON(c, exception.BadRequestError(errors.New("original and new plugin unique identifier are the same")).ToResponse())
 				return
 			}
 
 			if request.OriginalPluginUniqueIdentifier.PluginID() != request.NewPluginUniqueIdentifier.PluginID() {
-				c.JSON(http.StatusOK, exception.BadRequestError(errors.New("original and new plugin id are different")).ToResponse())
+				managementJSON(c, exception.BadRequestError(errors.New("original and new plugin id are different")).ToResponse())
 				return
 			}
 
-			c.JSON(http.StatusOK, service.UpgradePlugin(
+			managementJSON(c, service.UpgradePluginWithContext(c.Request.Context(),
 				app,
 				request.TenantID,
 				request.Source,
@@ -152,7 +126,7 @@ func InstallPluginFromIdentifiers(app *app.Config) gin.HandlerFunc {
 			}
 
 			if len(request.Metas) != len(request.PluginUniqueIdentifiers) {
-				c.JSON(http.StatusOK, exception.BadRequestError(errors.New("the number of metas must be equal to the number of plugin unique identifiers")).ToResponse())
+				managementJSON(c, exception.BadRequestError(errors.New("the number of metas must be equal to the number of plugin unique identifiers")).ToResponse())
 				return
 			}
 
@@ -162,7 +136,7 @@ func InstallPluginFromIdentifiers(app *app.Config) gin.HandlerFunc {
 				}
 			}
 
-			c.JSON(http.StatusOK, service.InstallMultiplePluginsToTenant(
+			managementJSON(c, service.InstallMultiplePluginsToTenant(
 				c.Request.Context(), app, request.TenantID, request.PluginUniqueIdentifiers, request.Source, request.Metas,
 			))
 		})

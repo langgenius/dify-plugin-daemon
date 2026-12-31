@@ -2,12 +2,14 @@ package backwards_invocation
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/langgenius/dify-plugin-daemon/internal/audit"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/dify_invocation"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/access_types"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/persistence"
@@ -16,6 +18,7 @@ import (
 	routinepkg "github.com/langgenius/dify-plugin-daemon/pkg/routine"
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/routine"
 	"github.com/langgenius/dify-plugin-daemon/pkg/validators"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // returns error only if payload is not correct
@@ -32,7 +35,28 @@ func InvokeDify(
 		BackwardsRequestID *string                    `json:"backwards_request_id"`
 		Request            map[string]json.RawMessage `json:"request"`
 	}
-	if err := json.Unmarshal(data, &request); err != nil {
+	parseErr := json.Unmarshal(data, &request)
+	var op *audit.Operation
+	if request.BackwardsRequestID != nil {
+		transport := "full_duplex"
+		if _, ok := writer.(interface{ ServerlessCallback() }); ok {
+			transport = "serverless"
+		}
+		kind := audit.Unknown
+		if request.Type != nil {
+			if _, ok := permissionMapping[*request.Type]; ok {
+				kind = string(*request.Type)
+			}
+		}
+		op = session.StartAudit("plugin.backwards",
+			attribute.String("backwards_request_id", audit.ID(*request.BackwardsRequestID)),
+			attribute.String("transport", transport),
+			attribute.String("callback_type", kind))
+		if parseErr != nil || request.Type == nil || request.Request == nil {
+			op.Finish("error", "invalid_request")
+		}
+	}
+	if err := parseErr; err != nil {
 		return fmt.Errorf("unmarshal invoke request failed: %s", err.Error())
 	}
 
@@ -55,7 +79,14 @@ func InvokeDify(
 		request.Request,
 	)
 
+	requestHandle.op = op
+	if requestHandle.backwardsInvocation != nil {
+		requestHandle.backwardsInvocation = requestHandle.backwardsInvocation.WithContext(op.Context)
+	}
+	requestHandle.stopCancel = context.AfterFunc(op.Context, func() { op.Fail(op.Context.Err(), "callback") })
+
 	if invoke_from == access_types.PLUGIN_ACCESS_TYPE_MODEL {
+		requestHandle.errorClass = "permission_denied"
 		requestHandle.WriteError(fmt.Errorf("you can not invoke dify from %s", invoke_from))
 		requestHandle.EndResponse()
 		return nil
@@ -63,6 +94,7 @@ func InvokeDify(
 
 	// check permission
 	if err := checkPermission(declaration, requestHandle); err != nil {
+		requestHandle.errorClass = "permission_denied"
 		requestHandle.WriteError(err)
 		requestHandle.EndResponse()
 		return nil
@@ -74,6 +106,12 @@ func InvokeDify(
 		routinepkg.RoutineLabelKeyMethod: "InvokeDify",
 	}, func() {
 		defer requestHandle.EndResponse()
+		defer func() {
+			if recover() != nil {
+				requestHandle.errorClass = "panic"
+				panic("backwards invocation failed")
+			}
+		}()
 		dispatchDifyInvocationTask(requestHandle)
 	})
 

@@ -21,6 +21,7 @@ func InvokeAgentStrategy(
 ) (*stream.Stream[agent_entities.AgentStrategyResponseChunk], error) {
 	runtime := session.Runtime()
 	if runtime == nil {
+		session.StartAudit("plugin.invoke").Finish("error", "dispatch")
 		return nil, errors.New("plugin not found")
 	}
 

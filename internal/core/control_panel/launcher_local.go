@@ -81,7 +81,7 @@ func (c *ControlPanel) LaunchLocalPlugin(
 			log.Warn(
 				"failed to acquire distributed init lock; continuing with idempotent initialization",
 				"plugin", pluginUniqueIdentifier.String(),
-				"error", err.Error(),
+				"error_class", "lock_acquire",
 			)
 		}
 
@@ -90,6 +90,8 @@ func (c *ControlPanel) LaunchLocalPlugin(
 		if lock != nil {
 			var renewCtx context.Context
 			renewCtx, stopRenew = context.WithCancel(context.Background())
+			// Also stop the lease renewal if initialization panics before the normal join.
+			defer stopRenew()
 			renewResult = lock.KeepAlive(renewCtx, expire)
 		}
 
@@ -100,7 +102,7 @@ func (c *ControlPanel) LaunchLocalPlugin(
 				log.Warn(
 					"lost distributed init lock; runtime initialization remains authoritative",
 					"plugin", pluginUniqueIdentifier.String(),
-					"error", renewErr.Error(),
+					"error_class", "lock_renew",
 				)
 			}
 			if unlockErr := lock.Unlock(); unlockErr != nil {
@@ -108,7 +110,7 @@ func (c *ControlPanel) LaunchLocalPlugin(
 					log.Warn(
 						"failed to release distributed init lock",
 						"plugin", pluginUniqueIdentifier.String(),
-						"error", unlockErr.Error(),
+						"error_class", "lock_release",
 					)
 				}
 			} else {

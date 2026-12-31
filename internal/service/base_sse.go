@@ -1,12 +1,15 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/access_types"
+	"github.com/langgenius/dify-plugin-daemon/internal/core/serverless_runtime"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/session_manager"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/exception"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities"
@@ -27,6 +30,38 @@ func pluginExecutionTimeout(seconds int) exception.PluginDaemonError {
 		Message:   fmt.Sprintf("plugin execution exceeded PLUGIN_MAX_EXECUTION_TIMEOUT (%ds)", seconds),
 		Args:      map[string]any{"timeout_seconds": seconds},
 	})
+}
+
+func sseErrorResponse(err error, fallback func(error) exception.PluginDaemonError) *entities.Response {
+	var oversized *serverless_runtime.ServerlessPayloadTooLargeError
+	if !errors.As(err, &oversized) {
+		return fallback(err).ToResponse()
+	}
+
+	log.Warn("serverless request exceeds payload limit", "error", oversized)
+	args := map[string]any{
+		"reason":            "ServerlessPayloadTooLarge",
+		"payload_bytes":     oversized.PayloadBytes,
+		"max_request_bytes": oversized.MaxRequestBytes,
+	}
+	if oversized.ItemIndex != nil {
+		args["item_index"] = *oversized.ItemIndex
+	}
+
+	const mebibyte = 1 << 20
+	limit := fmt.Sprintf("%d bytes", oversized.MaxRequestBytes)
+	if oversized.MaxRequestBytes%mebibyte == 0 {
+		limit = fmt.Sprintf("%d MiB", oversized.MaxRequestBytes/mebibyte)
+	}
+	advice := "Reduce the input size and try again."
+	if oversized.Action == access_types.PLUGIN_ACCESS_ACTION_INVOKE_LLM {
+		advice = "Use smaller attachments or shorten the conversation history."
+	}
+	return exception.InvokePluginError(&plugin_entities.ErrorResponse{
+		ErrorType: "InvokeBadRequestError",
+		Message:   fmt.Sprintf("The request exceeds the size limit of %s. %s", limit, advice),
+		Args:      args,
+	}).ToResponse()
 }
 
 // baseSSEService is a helper function to handle SSE service
@@ -60,7 +95,10 @@ func baseSSEService[R any](
 	pluginDaemonResponse, err := generator()
 
 	if err != nil {
-		writeData(exception.InternalServerError(err).ToResponse())
+		writeData(sseErrorResponse(err, func(error) exception.PluginDaemonError {
+			// The generator may return an untrusted transport error containing a URL.
+			return exception.InternalServerError(errors.New("plugin dispatch failed"))
+		}))
 		duration := time.Since(startTime).Seconds()
 		if onCompletion != nil {
 			onCompletion("error", duration)
@@ -77,7 +115,7 @@ func baseSSEService[R any](
 		for pluginDaemonResponse.Next() {
 			chunk, err := pluginDaemonResponse.Read()
 			if err != nil {
-				writeData(exception.InvokePluginError(err).ToResponse())
+				writeData(sseErrorResponse(err, exception.InvokePluginError))
 				status = "error"
 				break
 			}

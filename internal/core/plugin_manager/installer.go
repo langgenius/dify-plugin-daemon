@@ -261,7 +261,7 @@ func (p *PluginManager) installServerless(
 				// FIXME(Yeuoly): log the error to terminal, but avoid using inline log
 				// try to refactor the code to a more elegant way like abstracting all lifetime events
 				// and make logger in a centralized layer
-				log.Error("failed to install plugin to serverless", "message", r.Message)
+				log.Error("failed to install plugin to serverless", "error_class", "runtime_error")
 				responseStream.Write(installation_entities.PluginInstallResponse{
 					Event: installation_entities.PluginInstallEventError,
 					Data:  r.Message,

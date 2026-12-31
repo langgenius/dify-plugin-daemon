@@ -56,6 +56,9 @@ func InstallMultiplePluginsToTenant(
 	}
 
 	if allInstalled {
+		for _, uid := range pluginUniqueIdentifiers {
+			tasks.AlreadyInstalled(ctx, tenantId, runtimeType, source, uid)
+		}
 		return entities.NewSuccessResponse(&InstallPluginResponse{
 			AllInstalled: true,
 			TaskID:       "",
@@ -100,12 +103,12 @@ func InstallMultiplePluginsToTenant(
 	if err != nil {
 		return exception.InternalServerError(err).ToResponse()
 	}
-	taskIDs := taskRegistry.IDs()
+	refs := taskRegistry.References()
 
 	for _, job := range jobs {
 		jobCopy := job
 		// create a detached context for async task to avoid http request cancellation
-		taskCtx, taskCancel := context.WithTimeout(context.Background(), time.Duration(config.PluginInstallTimeout)*time.Minute)
+		taskCtx, taskCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(config.PluginInstallTimeout)*time.Minute)
 		// start a new goroutine to install the plugin
 		routine.Submit(routinepkg.Labels{
 			routinepkg.RoutineLabelKeyModule: "service",
@@ -115,10 +118,9 @@ func InstallMultiplePluginsToTenant(
 			tasks.ProcessInstallJob(
 				taskCtx,
 				manager,
-				tenants,
+				refs,
 				runtimeType,
 				source,
-				taskIDs,
 				jobCopy,
 			)
 		})
@@ -210,6 +212,17 @@ func UpgradePlugin(
 	originalPluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
 	newPluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
 ) *entities.Response {
+	return UpgradePluginWithContext(context.Background(), config, tenantId, source, meta, originalPluginUniqueIdentifier, newPluginUniqueIdentifier)
+}
+
+func UpgradePluginWithContext(ctx context.Context,
+	config *app.Config,
+	tenantId string,
+	source string,
+	meta map[string]any,
+	originalPluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
+	newPluginUniqueIdentifier plugin_entities.PluginUniqueIdentifier,
+) *entities.Response {
 	manager := plugin_manager.Manager()
 	if manager == nil {
 		return exception.InternalServerError(errors.New("plugin manager is not initialized")).ToResponse()
@@ -268,21 +281,20 @@ func UpgradePlugin(
 		return exception.InternalServerError(err).ToResponse()
 	}
 
-	taskIDs := taskRegistry.IDs()
+	refs := taskRegistry.References()
 
 	routine.Submit(routinepkg.Labels{
 		routinepkg.RoutineLabelKeyModule: "service",
 		routinepkg.RoutineLabelKeyMethod: "UpgradePlugin",
 	}, func() {
-		taskCtx, taskCancel := context.WithTimeout(context.Background(), time.Duration(config.PluginInstallTimeout)*time.Minute)
+		taskCtx, taskCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(config.PluginInstallTimeout)*time.Minute)
 		defer taskCancel()
 		tasks.ProcessUpgradeJob(
 			taskCtx,
 			manager,
-			tenants,
+			refs,
 			runtimeType,
 			source,
-			taskIDs,
 			job,
 		)
 	})

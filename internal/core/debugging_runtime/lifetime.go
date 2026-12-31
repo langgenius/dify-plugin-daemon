@@ -45,7 +45,7 @@ func (r *RemotePluginRuntime) SpawnCore() error {
 				r.lastActiveAt = time.Now()
 			},
 			func(err string) {
-				log.Error("plugin error", "plugin", r.Configuration().Identity(), "error", err)
+				log.Error("plugin error", "plugin", r.Configuration().Identity(), "error_class", "plugin_event")
 			},
 			func(plugin_entities.PluginLogEvent) {}, // remote debugging logs stay on client side
 		)

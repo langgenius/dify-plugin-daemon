@@ -24,7 +24,8 @@ type replayInvocation struct {
 	request *dify_invocation.InvokeLLMRequest
 }
 
-func (i *replayInvocation) SetContext(context.Context) {}
+func (i *replayInvocation) WithContext(context.Context) dify_invocation.BackwardsInvocation { return i }
+func (i *replayInvocation) SetContext(context.Context)                                      {}
 
 func (i *replayInvocation) InvokeLLM(request *dify_invocation.InvokeLLMRequest) (*stream.Stream[model_entities.LLMResultChunk], error) {
 	i.request = request

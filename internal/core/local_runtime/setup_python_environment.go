@@ -20,6 +20,7 @@ import (
 	"github.com/langgenius/dify-plugin-daemon/pkg/utils/routine"
 	gootel "go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -56,7 +57,7 @@ func (p *LocalPluginRuntime) startSpan(name string, attrs ...attribute.KeyValue)
 }
 
 func (p *LocalPluginRuntime) prepareUV() (string, error) {
-	_, span := p.startSpan("python.prepare_uv", attribute.String("workdir", p.State.WorkingPath))
+	_, span := p.startSpan("python.prepare_uv", attribute.String("plugin.identity", p.Config.Identity()))
 	defer span.End()
 	if p.uvPath != "" {
 		return p.uvPath, nil
@@ -197,7 +198,8 @@ func (p *LocalPluginRuntime) installDependencies(
 		return fmt.Errorf("unsupported dependency file type: %s", dependencyFileType)
 	}
 
-	log.Info("uv command", "cmd", uvPath, "args", args)
+	// Arguments and process output can contain authenticated package index URLs.
+	log.Info("uv command", "argument_count", len(args))
 
 	virtualEnvPath := path.Join(p.State.WorkingPath, ".venv")
 	uvCacheDir := p.appConfig.GetUvCacheDir()
@@ -205,7 +207,7 @@ func (p *LocalPluginRuntime) installDependencies(
 		return fmt.Errorf("failed to create uv cache directory: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, uvPath, args...)
-	parent.SetAttributes(attribute.String("uv.path", uvPath), attribute.StringSlice("uv.args", args))
+	parent.SetAttributes(attribute.Int("uv.argument_count", len(args)))
 
 	cmd.Env = buildUVCommandEnv(virtualEnvPath, uvCacheDir)
 	if p.appConfig.HttpProxy != "" {
@@ -237,21 +239,18 @@ func (p *LocalPluginRuntime) installDependencies(
 		return fmt.Errorf("failed to start command: %s", err)
 	}
 
-	defer func() {
-		if cmd.Process != nil {
-			err := cmd.Process.Kill()
-			if err != nil {
-				log.Warn("failed to kill python process", "error", err)
-			}
-		}
-	}()
-
 	var errMsg strings.Builder
-	var errMsgMu sync.Mutex
+	var outputMu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Add(2)
 
 	lastActiveAt := time.Now()
+	recordActivity := func(stderr []byte) {
+		outputMu.Lock()
+		defer outputMu.Unlock()
+		lastActiveAt = time.Now()
+		errMsg.Write(stderr)
+	}
 
 	routine.Submit(routinepkg.Labels{
 		routinepkg.RoutineLabelKeyModule: "plugin_manager",
@@ -264,8 +263,8 @@ func (p *LocalPluginRuntime) installDependencies(
 			if err != nil {
 				break
 			}
-			log.Info("installing plugin", "plugin", p.Config.Identity(), "output", string(buf[:n]))
-			lastActiveAt = time.Now()
+			log.Info("installing plugin", "plugin", p.Config.Identity(), "output_bytes", n)
+			recordActivity(nil)
 		}
 	})
 
@@ -277,41 +276,37 @@ func (p *LocalPluginRuntime) installDependencies(
 		buf := make([]byte, 1024)
 		for {
 			n, err := stderr.Read(buf)
-			if err != nil && !errors.Is(err, os.ErrClosed) {
-				lastActiveAt = time.Now()
-				errMsgMu.Lock()
-				errMsg.WriteString(string(buf[:n]))
-				errMsgMu.Unlock()
-				break
-			} else if errors.Is(err, os.ErrClosed) {
-				break
-			}
-
 			if n > 0 {
-				errMsgMu.Lock()
-				errMsg.WriteString(string(buf[:n]))
-				errMsgMu.Unlock()
-				lastActiveAt = time.Now()
+				recordActivity(buf[:n])
+			}
+			if err != nil {
+				break
 			}
 		}
 	})
 
+	// The watchdog must not inspect ProcessState concurrently with Wait or
+	// outlive the install span. Both pipe readers share the activity timestamp.
+	stopped, joined := make(chan struct{}), make(chan struct{})
 	routine.Submit(routinepkg.Labels{
 		routinepkg.RoutineLabelKeyModule: "plugin_manager",
 		routinepkg.RoutineLabelKeyMethod: "InitPythonEnvironment",
 	}, func() {
+		defer close(joined)
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-				break
+		for {
+			select {
+			case <-stopped:
+				return
+			case <-ticker.C:
 			}
-
-			if time.Since(lastActiveAt) > time.Duration(
-				p.appConfig.PythonEnvInitTimeout,
-			)*time.Second {
+			outputMu.Lock()
+			idle := time.Since(lastActiveAt)
+			outputMu.Unlock()
+			if idle > time.Duration(p.appConfig.PythonEnvInitTimeout)*time.Second {
 				err := cmd.Process.Kill()
-				errMsgMu.Lock()
+				outputMu.Lock()
 				if err != nil {
 					errMsg.WriteString(fmt.Sprintf("failed to kill python process: %s", err))
 				}
@@ -319,16 +314,18 @@ func (p *LocalPluginRuntime) installDependencies(
 					"init process exited due to no activity for %d seconds",
 					p.appConfig.PythonEnvInitTimeout,
 				))
-				errMsgMu.Unlock()
+				outputMu.Unlock()
 				break
 			}
 		}
 	})
 
 	wg.Wait()
-
-	if err := cmd.Wait(); err != nil {
-		parent.RecordError(err)
+	waitErr := cmd.Wait()
+	close(stopped)
+	<-joined
+	if err := waitErr; err != nil {
+		parent.SetStatus(codes.Error, "dependency_install")
 		return fmt.Errorf("failed to install dependencies: %s, output: %s", err, errMsg.String())
 	}
 
@@ -420,7 +417,7 @@ func (p *LocalPluginRuntime) deleteVirtualEnvironment() error {
 func (p *LocalPluginRuntime) createVirtualEnvironment(
 	uvPath string,
 ) (*PythonVirtualEnvironment, error) {
-	_, span := p.startSpan("python.create_venv", attribute.String("workdir", p.State.WorkingPath))
+	_, span := p.startSpan("python.create_venv", attribute.String("plugin.identity", p.Config.Identity()))
 	defer span.End()
 	cmd := exec.Command(uvPath, "venv", envPath, "--python", "3.12")
 	cmd.Dir = p.State.WorkingPath
@@ -428,7 +425,7 @@ func (p *LocalPluginRuntime) createVirtualEnvironment(
 	cmd.Stdout = b
 	cmd.Stderr = b
 	if err := cmd.Run(); err != nil {
-		span.RecordError(err)
+		span.SetStatus(codes.Error, "create_venv")
 		return nil, fmt.Errorf("failed to create virtual environment: %s, output: %s", err, b.String())
 	}
 
@@ -539,7 +536,7 @@ func (p *LocalPluginRuntime) preCompile(
 		}
 	}()
 
-	var compileErrMsg strings.Builder
+	var compileErrorBytes int
 	var compileWg sync.WaitGroup
 	compileWg.Add(2)
 
@@ -555,20 +552,7 @@ func (p *LocalPluginRuntime) preCompile(
 			if err != nil {
 				break
 			}
-			// split to first line
-			lines := strings.Split(string(buf[:n]), "\n")
-
-			for len(lines) > 0 && len(lines[0]) == 0 {
-				lines = lines[1:]
-			}
-
-			if len(lines) > 0 {
-				if len(lines) > 1 {
-					log.Info("pre-compiling plugin", "plugin", p.Config.Identity(), "file", lines[0], "more", true)
-				} else {
-					log.Info("pre-compiling plugin", "plugin", p.Config.Identity(), "file", lines[0])
-				}
-			}
+			log.Info("pre-compiling plugin", "plugin", p.Config.Identity(), "output_bytes", n)
 		}
 	})
 
@@ -584,7 +568,7 @@ func (p *LocalPluginRuntime) preCompile(
 			if err != nil {
 				break
 			}
-			compileErrMsg.WriteString(string(buf[:n]))
+			compileErrorBytes += n
 		}
 	})
 
@@ -594,7 +578,7 @@ func (p *LocalPluginRuntime) preCompile(
 		// ISSUE: for some weird reasons, plugins may reference to a broken sdk but it works well itself
 		// we need to skip it but log the messages
 		// https://github.com/langgenius/dify/issues/16292
-		log.Warn("failed to pre-compile the plugin", "error", compileErrMsg.String())
+		log.Warn("failed to pre-compile the plugin", "error_class", "compile", "stderr_bytes", compileErrorBytes)
 	}
 
 	log.Info("pre-loaded the plugin", "plugin", p.Config.Identity())

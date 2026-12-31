@@ -52,7 +52,8 @@ type pluginInvocationRecorder struct {
 }
 
 type pluginInvocationOutcomeTracker struct {
-	state int32
+	streamed atomic.Bool
+	state    int32
 }
 
 var (

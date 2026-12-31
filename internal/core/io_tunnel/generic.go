@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/langgenius/dify-plugin-daemon/internal/audit"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/backwards_invocation"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/backwards_invocation/transaction"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/local_runtime"
@@ -45,24 +46,50 @@ func GenericInvokePlugin[Req any, Rsp any](
 	request *Req,
 	response_buffer_size int,
 ) (*stream.Stream[Rsp], error) {
+	return invokeAudited[Req, Rsp](session, request, response_buffer_size, session.StartAudit("plugin.invoke"))
+}
+
+func invokeAudited[Req, Rsp any](
+	session *session_manager.Session,
+	request *Req,
+	responseBufferSize int,
+	op *audit.Operation,
+) (*stream.Stream[Rsp], error) {
 	recorder := newPluginInvocationRecorder(session)
 	outcome := &pluginInvocationOutcomeTracker{}
 
 	response, err := invokePluginOnce[Req, Rsp](
-		session.RequestContext(),
+		op.Context,
 		session,
 		request,
-		response_buffer_size,
+		responseBufferSize,
 		outcome,
 		func() {
 			recorder.record(outcome.outcome())
+			finishInvocation(op, outcome)
 		},
 	)
 	if err != nil {
 		recorder.record(pluginInvocationOutcomeError)
+		op.Fail(err, "dispatch")
 		return nil, err
 	}
 	return response, nil
+}
+
+func finishInvocation(op *audit.Operation, outcome *pluginInvocationOutcomeTracker) {
+	switch outcome.outcome() {
+	case pluginInvocationOutcomeSuccess:
+		if outcome.streamed.Load() {
+			op.Finish("stream_completed", "none")
+		} else {
+			op.Finish("success", "none")
+		}
+	case pluginInvocationOutcomeError:
+		op.Finish("error", "plugin_response")
+	default:
+		op.Finish("canceled", "canceled")
+	}
 }
 
 func invokePluginOnce[Req any, Rsp any](
@@ -91,6 +118,7 @@ func invokePluginOnce[Req any, Rsp any](
 	deadline := time.Now().Add(writeRetryBudget)
 	for {
 		attemptOutcome := &pluginInvocationOutcomeTracker{}
+
 		response := stream.NewStream[Rsp](responseBufferSize)
 		stopCloseOnCancel := context.AfterFunc(ctx, response.Close)
 		response.OnClose(func() {
@@ -109,6 +137,7 @@ func invokePluginOnce[Req any, Rsp any](
 					})))
 					return
 				} else {
+					attemptOutcome.streamed.Store(true)
 					response.WriteBlocking(chunk)
 				}
 			case plugin_entities.SESSION_MESSAGE_TYPE_INVOKE:
@@ -120,11 +149,12 @@ func invokePluginOnce[Req any, Rsp any](
 					})))
 					return
 				}
+				callback := session.WithRequestContext(ctx)
 				if err := backwards_invocation.InvokeDify(
 					runtime.Configuration(),
 					session.InvokeFrom,
-					session,
-					transaction.NewFullDuplexEventWriter(session),
+					callback,
+					transaction.NewFullDuplexEventWriter(callback),
 					chunk.Data,
 				); err != nil {
 					attemptOutcome.markError()
@@ -145,15 +175,13 @@ func invokePluginOnce[Req any, Rsp any](
 				}
 				pluginID, runtimeType := pluginInvocationLogLabels(session)
 				log.ErrorContext(
-					session.RequestContext(),
+					ctx,
 					"plugin returned error response",
 					"session_id", session.ID,
 					"action", session.Action,
 					"plugin", pluginID,
 					"runtime_type", runtimeType,
-					"error_type", e.ErrorType,
-					"message", e.Message,
-					"args", e.Args,
+					"error_class", "plugin_response",
 				)
 				response.CloseWithError(errors.New(e.Error()))
 			default:
@@ -192,6 +220,7 @@ func invokePluginOnce[Req any, Rsp any](
 				response.OnClose(func() {
 					switch attemptOutcome.outcome() {
 					case pluginInvocationOutcomeSuccess:
+						outcome.streamed.Store(attemptOutcome.streamed.Load())
 						outcome.markSuccess()
 					case pluginInvocationOutcomeError:
 						outcome.markError()

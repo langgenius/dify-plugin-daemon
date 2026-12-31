@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/langgenius/dify-plugin-daemon/internal/audit"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/dify_invocation"
 	"github.com/langgenius/dify-plugin-daemon/internal/core/io_tunnel/access_types"
 	"github.com/langgenius/dify-plugin-daemon/pkg/entities/plugin_entities"
@@ -134,7 +135,7 @@ func NewSession(payload NewSessionPayload) *Session {
 				"cache_key", cacheKey,
 				"cluster_id", s.ClusterID,
 				"plugin_unique_identifier", s.PluginUniqueIdentifier.String(),
-				"error", err,
+				"error_class", SessionCacheErrorKind(err),
 			)
 		} else {
 			log.WarnContext(
@@ -179,7 +180,7 @@ func GetSession(id string) (*Session, error) {
 		// get a background context
 		ctx := context.Background()
 		// initalize trace context
-		ctx = log.WithTrace(ctx, session.TraceContext)
+		ctx = audit.Restore(ctx, session.TraceContext)
 		ctx = log.WithIdentity(ctx, session.IdentityContext)
 
 		session.requestContext = ctx
@@ -219,7 +220,7 @@ func DeleteSession(payload DeleteSessionPayload) {
 					"cache_key", cacheKey,
 					"cluster_id", session.ClusterID,
 					"plugin_unique_identifier", session.PluginUniqueIdentifier.String(),
-					"error", err,
+					"error_class", SessionCacheErrorKind(err),
 				)
 			} else {
 				log.WarnContext(
@@ -227,7 +228,7 @@ func DeleteSession(payload DeleteSessionPayload) {
 					"delete session info from cache failed",
 					"session_id", payload.ID,
 					"cache_key", cacheKey,
-					"error", err,
+					"error_class", SessionCacheErrorKind(err),
 				)
 			}
 		} else if session != nil {
@@ -278,7 +279,7 @@ func (s *Session) propagateTraceContext() {
 		s.backwardsInvocation.SetContext(s.requestContext)
 	}
 
-	s.TraceContext, _ = log.TraceFromContext(s.requestContext)
+	s.TraceContext, _ = log.SpanTrace(s.requestContext)
 	s.IdentityContext, _ = log.IdentityFromContext(s.requestContext)
 }
 
@@ -345,7 +346,7 @@ func (s *Session) WriteContext(
 	}
 	message := s.Message(event, data)
 	if runtime, ok := s.runtime.(runtimeContextWriter); ok {
-		return runtime.WriteContext(ctx, s.ID, action, message)
+		return runtime.WriteContext(s.AuditContext(ctx), s.ID, action, message)
 	}
 	return s.runtime.Write(s.ID, action, message)
 }
