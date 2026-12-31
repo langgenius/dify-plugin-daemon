@@ -17,7 +17,7 @@ Dify Plugin Daemon is a Go service that manages plugin lifecycle for the Dify pl
 go run cmd/server/main.go
 
 # Run tests for a specific package (only when explicitly requested)
-go test ./internal/core/plugin_daemon/...
+go test ./internal/core/io_tunnel/...
 
 # Run a single test (only when explicitly requested)
 go test -run TestSpecificName ./path/to/package
@@ -44,7 +44,7 @@ cp .env.example .env
 
 ### Core Components
 
-1. **Plugin Daemon** (`internal/core/plugin_daemon/`)
+1. **Plugin Daemon** (`internal/core/io_tunnel/`)
    - Handles plugin invocation and lifecycle management
    - `agent_service.go`: Agent strategy invocation without JSON schema validation
    - `tool.gen.go`, `model.gen.go`, `oauth.gen.go`: Generated service interfaces
@@ -52,9 +52,9 @@ cp .env.example .env
 
 2. **Plugin Manager** (`internal/core/plugin_manager/`)
    - **Runtime Types**:
-     - `local_runtime/`: Process-based plugin execution with Python environment
-     - `debugging_runtime/`: TCP server for plugin development/debugging
-     - `serverless_runtime/`: Serverless deployment
+     - `internal/core/local_runtime/`: Process-based plugin execution with Python environment
+     - `internal/core/debugging_runtime/`: TCP server for plugin development/debugging
+     - `internal/core/serverless_runtime/`: Serverless deployment
    - `media_transport/`: Handles plugin assets and storage
    - Plugin installation, uninstallation, and lifecycle management
 
@@ -73,7 +73,7 @@ cp .env.example .env
 
 1. **Code Generation**: Many service files are generated from definitions in `internal/server/controllers/definitions/definitions.go`. Files ending in `.gen.go` are auto-generated.
 
-2. **Stream-based Communication**: Uses custom streaming (`internal/utils/stream/`) for real-time plugin communication, especially for SSE responses.
+2. **Stream-based Communication**: Uses custom streaming (`pkg/utils/stream/`) for real-time plugin communication, especially for SSE responses.
 
 3. **Plugin Invocation Flow**:
    - Request → Session Manager → Plugin Daemon → Plugin Manager → Runtime → Plugin Process
