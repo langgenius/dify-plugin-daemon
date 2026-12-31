@@ -45,6 +45,10 @@ for stream.Next() {
 }
 ```
 
+When the stream buffer is full, the producer waits for space instead of dropping frames. Closing the stream or reaching a read timeout interrupts the wait.
+
+Use `RequestAndMapStream` to transform each decoded frame before it enters the stream buffer. If the mapping function returns an error, the consumer receives that error after reading the queued frames.
+
 ## HTTP Client Setup
 
 ```go
